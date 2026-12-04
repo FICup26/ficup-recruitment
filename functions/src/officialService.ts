@@ -10,6 +10,8 @@ import {
   readWhitelistedOfficialDoc,
   type OfficialDocSnapshotResult,
   type PortalStateAdapter,
+  type PortalTeamOverrideRecord,
+  type PortalZonaVarOverrides,
 } from './firebaseAdmin';
 import {
   ALLOWED_SERIE_KEYS,
@@ -108,6 +110,9 @@ export interface ZonaVarAnnotatedClub extends OfficialClub {
   lockId: string;
   isHiddenInZonaVar: boolean;
   isBlockedInZonaVar: boolean;
+  isBlockedByPortalStaff?: boolean;
+  isUnlockedByPortalStaff?: boolean;
+  portalUnlockReason?: string | null;
   isReservedInPortal: boolean;
   availabilityStatus: AvailabilityStatus;
   isSelectable: boolean;
@@ -149,6 +154,8 @@ export interface AvailableTeamDto {
   serie: string;
   serieKey: AllowedSerieKey;
   availabilityStatus: 'LIBERA';
+  isUnlockedByPortalStaff?: boolean;
+  portalUnlockReason?: string | null;
   standingPos: number | null;
   standingPt: number | null;
   standingPtTotali: number | null;
@@ -213,10 +220,6 @@ function createEmptyFreeBySerie(): FreeBySerieCounts {
     lega_pro_b: 0,
     lega_pro_c: 0,
   };
-}
-
-function normalizeSerieName(value: string): string {
-  return value.trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
 }
 
 function isAllowedSerieKeyValue(val: string): val is AllowedSerieKey {
@@ -446,9 +449,28 @@ export class OfficialFicupService {
     return { bundle: value, cacheHit };
   }
 
+  private async loadPortalOverrides(): Promise<PortalZonaVarOverrides> {
+    if (this.portal.readPortalZonaVarOverrides) {
+      return this.portal.readPortalZonaVarOverrides();
+    }
+    const keys = await this.portal.readPortalReservationKeys();
+    const reservedUpdatedAtByKey = new Map<string, number>();
+    keys.forEach((k) => {
+      const k1 = normalizeLookupKey(k);
+      const k2 = normalizeCompactLookupKey(k);
+      if (k1) reservedUpdatedAtByKey.set(k1, 1);
+      if (k2) reservedUpdatedAtByKey.set(k2, 1);
+    });
+    return {
+      reservedUpdatedAtByKey,
+      blockedByKey: new Map(),
+      unlockedByKey: new Map(),
+    };
+  }
+
   private evaluateZonaVarAvailability(
     bundle: OfficialZonaVarBundle,
-    portalReservedKeys: Set<string>
+    portalOverrides: PortalZonaVarOverrides
   ): {
     clubs: ZonaVarAnnotatedClub[];
     clubsSummary: ZonaVarIntegratedResponse['clubsSummary'];
@@ -457,10 +479,12 @@ export class OfficialFicupService {
 
     const { hiddenSet, blockedSet, assignedSet: officialAssignedSet } =
       getUnavailableZonaVarClubKeys(zonaVarState);
-    const expandedPortalKeys = new Set<string>(portalReservedKeys);
-    portalReservedKeys.forEach((k) => {
+    const expandedPortalReserved = new Map<string, number>(portalOverrides.reservedUpdatedAtByKey);
+    portalOverrides.reservedUpdatedAtByKey.forEach((ms, k) => {
       const compact = normalizeClubKey(k);
-      if (compact) expandedPortalKeys.add(compact);
+      if (compact) {
+        expandedPortalReserved.set(compact, Math.max(expandedPortalReserved.get(compact) ?? 0, ms));
+      }
     });
 
     const rowMapBySerie = new Map<AllowedSerieKey, Map<string, OfficialStandingRow>>();
@@ -534,9 +558,49 @@ export class OfficialFicupService {
         club.officialStatusRaw === 'blocked' ||
         club.officialStatusRaw === 'chiusa';
 
-      const isReservedInPortal =
-        candidateKeys.some((k) => expandedPortalKeys.has(k)) ||
-        expandedPortalKeys.has(normalizeLookupKey(lockId));
+      const lookupHit = (
+        map: Map<string, PortalTeamOverrideRecord>
+      ): PortalTeamOverrideRecord | undefined => {
+        const direct =
+          map.get(normalizeLookupKey(lockId)) ?? map.get(normalizeCompactLookupKey(lockId));
+        if (direct) return direct;
+        for (const ck of candidateKeys) {
+          const hit = map.get(ck) ?? map.get(normalizeCompactLookupKey(ck));
+          if (hit) return hit;
+        }
+        return undefined;
+      };
+
+      const portalBlockHit = lookupHit(portalOverrides.blockedByKey);
+      const portalUnlockHit = lookupHit(portalOverrides.unlockedByKey);
+
+      const lockIdNorm = normalizeLookupKey(lockId);
+      const lockIdCompact = normalizeCompactLookupKey(lockId);
+      const isReservedInPortalRaw =
+        candidateKeys.some((k) => expandedPortalReserved.has(k)) ||
+        expandedPortalReserved.has(lockIdNorm) ||
+        expandedPortalReserved.has(lockIdCompact);
+      const reservedUpdatedAtMs = isReservedInPortalRaw
+        ? Math.max(
+            expandedPortalReserved.get(lockIdNorm) ?? 0,
+            expandedPortalReserved.get(lockIdCompact) ?? 0,
+            ...candidateKeys.map((k) => expandedPortalReserved.get(k) ?? 0)
+          )
+        : 0;
+
+      const blockUpdatedAtMs = portalBlockHit?.updatedAtMs ?? 0;
+      const unlockUpdatedAtMs = portalUnlockHit?.updatedAtMs ?? 0;
+
+      const isBlockedByPortalStaff =
+        Boolean(portalBlockHit) && (!portalUnlockHit || blockUpdatedAtMs >= unlockUpdatedAtMs);
+      const isUnlockedByPortalStaff =
+        !isBlockedByPortalStaff &&
+        Boolean(portalUnlockHit) &&
+        validSerieKey !== null &&
+        (!isReservedInPortalRaw || unlockUpdatedAtMs >= reservedUpdatedAtMs);
+
+      const effectiveIsHiddenInZonaVar = isUnlockedByPortalStaff ? false : isHiddenInZonaVar;
+      const effectiveIsReservedInPortal = isUnlockedByPortalStaff ? false : isReservedInPortalRaw;
 
       const isAssignedInOfficial =
         candidateKeys.some((k) => officialAssignedSet.has(k)) ||
@@ -568,6 +632,7 @@ export class OfficialFicupService {
       );
 
       let matchedRow: OfficialStandingRow | null = preMatchedRow ?? null;
+      let matchedSerieKey: AllowedSerieKey | null = preMatchedRow ? validSerieKey : null;
       if (!matchedRow && validSerieKey !== null) {
         const serieMap = rowMapBySerie.get(validSerieKey);
         if (serieMap) {
@@ -575,6 +640,7 @@ export class OfficialFicupService {
             const hit = serieMap.get(sk);
             if (hit) {
               matchedRow = hit;
+              matchedSerieKey = validSerieKey;
               break;
             }
           }
@@ -588,6 +654,7 @@ export class OfficialFicupService {
             const hit = sMap.get(sk);
             if (hit) {
               matchedRow = hit;
+              matchedSerieKey = sKey;
               break;
             }
           }
@@ -602,24 +669,53 @@ export class OfficialFicupService {
         matchedStandingKeys.add(`${validSerieKey}::${normalizeClubKey(matchedRow.squadra)}`);
       }
 
+      const isFromDirectory = club.source !== 'classifiche_serie_merged' && !preMatchedRow;
+      const hasStandingMismatch =
+        !matchedRow ||
+        (matchedSerieKey !== null && validSerieKey !== null && matchedSerieKey !== validSerieKey);
+
       let availabilityStatus: AvailabilityStatus;
       let exclusionReason: string | null = null;
+      let portalUnlockReason: string | null = null;
 
-      if (isHiddenInZonaVar) {
+      if (isUnlockedByPortalStaff && validSerieKey !== null) {
+        availabilityStatus = 'LIBERA';
+        portalUnlockReason =
+          portalUnlockHit?.motivo ||
+          'Squadra resa selezionabile dallo Staff (es. abbandono allenatore).';
+        freeBySerie[validSerieKey] += 1;
+      } else if (effectiveIsHiddenInZonaVar) {
         availabilityStatus = 'NASCOSTA';
         exclusionReason = 'Squadra nascosta in Zona VAR (hiddenClubs).';
       } else if (isBlockedInZonaVar) {
         availabilityStatus = 'BLOCCATA';
         exclusionReason = 'Squadra bloccata in Zona VAR (blockedKeys).';
-      } else if (isReservedInPortal) {
+      } else if (isBlockedByPortalStaff) {
+        availabilityStatus = 'BLOCCATA';
+        exclusionReason =
+          portalBlockHit?.motivo ||
+          'Squadra bloccata dallo Staff del portale (già occupata o non disponibile).';
+      } else if (effectiveIsReservedInPortal) {
         availabilityStatus = 'ASSEGNATA';
         exclusionReason = 'Squadra già riservata o assegnata nel portale candidature.';
       } else if (isAssignedInOfficial) {
         availabilityStatus = 'ASSEGNATA';
         exclusionReason = 'Squadra risultante già assegnata o indisponibile nei dati ufficiali.';
+      } else if (!zonaVarState.exists) {
+        availabilityStatus = 'DA_VERIFICARE';
+        exclusionReason = 'Stato pubblico Zona VAR non disponibile (verifica fail-closed).';
       } else if (validSerieKey === null) {
         availabilityStatus = 'DA_VERIFICARE';
         exclusionReason = `Serie ufficiale non valida o mancante (${club.serieKey || 'vuota'}).`;
+      } else if (!isFromDirectory) {
+        availabilityStatus = 'DA_VERIFICARE';
+        exclusionReason = 'Squadra rilevata in classifica ma non presente nella directory club.';
+      } else if (club.isSubentrato) {
+        availabilityStatus = 'DA_VERIFICARE';
+        exclusionReason = 'Squadra contrassegnata come subentrata nei dati ufficiali.';
+      } else if (hasStandingMismatch) {
+        availabilityStatus = 'DA_VERIFICARE';
+        exclusionReason = 'Serie non coerente o squadra assente nella classifica della serie dichiarata.';
       } else {
         availabilityStatus = 'LIBERA';
         freeBySerie[validSerieKey] += 1;
@@ -631,9 +727,14 @@ export class OfficialFicupService {
         serieKey: validSerieKey ?? club.serieKey,
         normalizedKey,
         lockId,
-        isHiddenInZonaVar,
-        isBlockedInZonaVar,
-        isReservedInPortal,
+        isHiddenInZonaVar: effectiveIsHiddenInZonaVar,
+        isBlockedInZonaVar: isUnlockedByPortalStaff
+          ? false
+          : isBlockedInZonaVar || isBlockedByPortalStaff,
+        isBlockedByPortalStaff,
+        isUnlockedByPortalStaff,
+        portalUnlockReason,
+        isReservedInPortal: effectiveIsReservedInPortal,
         availabilityStatus,
         isSelectable: availabilityStatus === 'LIBERA',
         exclusionReason,
@@ -726,12 +827,12 @@ export class OfficialFicupService {
   }
 
   public async getPublicZonaVar(bypassCache = false): Promise<ZonaVarIntegratedResponse> {
-    const [{ bundle, cacheHit }, portalReservedKeys] = await Promise.all([
+    const [{ bundle, cacheHit }, portalOverrides] = await Promise.all([
       this.loadOfficialZonaVarBundle(bypassCache),
-      this.portal.readPortalReservationKeys(),
+      this.loadPortalOverrides(),
     ]);
 
-    const { clubs, clubsSummary } = this.evaluateZonaVarAvailability(bundle, portalReservedKeys);
+    const { clubs, clubsSummary } = this.evaluateZonaVarAvailability(bundle, portalOverrides);
 
     return {
       meta: buildMeta(cacheHit),
@@ -744,12 +845,12 @@ export class OfficialFicupService {
   }
 
   public async getAvailableTeams(bypassCache = false): Promise<AvailableTeamsResponse> {
-    const [{ bundle, cacheHit }, portalReservedKeys] = await Promise.all([
+    const [{ bundle, cacheHit }, portalOverrides] = await Promise.all([
       this.loadOfficialZonaVarBundle(bypassCache),
-      this.portal.readPortalReservationKeys(),
+      this.loadPortalOverrides(),
     ]);
 
-    const { clubs, clubsSummary } = this.evaluateZonaVarAvailability(bundle, portalReservedKeys);
+    const { clubs, clubsSummary } = this.evaluateZonaVarAvailability(bundle, portalOverrides);
 
     const teams: AvailableTeamDto[] = clubs
       .filter((club): club is ZonaVarAnnotatedClub & { serieKey: AllowedSerieKey } => {
@@ -774,6 +875,8 @@ export class OfficialFicupService {
         serie: club.serie || SERIE_KEY_TO_DISPLAY[club.serieKey],
         serieKey: club.serieKey,
         availabilityStatus: 'LIBERA',
+        isUnlockedByPortalStaff: Boolean(club.isUnlockedByPortalStaff),
+        portalUnlockReason: club.portalUnlockReason ?? null,
         standingPos: club.standingPos,
         standingPt: club.standingPt,
         standingPtTotali: club.standingPtTotali,
@@ -810,12 +913,12 @@ export class OfficialFicupService {
     }
 
     // Live bypass-cache verification directly against ficup-c9186 + candidature-ficup
-    const [{ bundle }, portalReservedKeys] = await Promise.all([
+    const [{ bundle }, portalOverrides] = await Promise.all([
       this.loadOfficialZonaVarBundle(true),
-      this.portal.readPortalReservationKeys(),
+      this.loadPortalOverrides(),
     ]);
 
-    const { clubs } = this.evaluateZonaVarAvailability(bundle, portalReservedKeys);
+    const { clubs } = this.evaluateZonaVarAvailability(bundle, portalOverrides);
 
     const requestedIds = new Set(
       [

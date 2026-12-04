@@ -285,6 +285,7 @@ export function OfficialLeagueSection() {
     return zonaVarData.clubs
       .filter((c) => !c.isHiddenInZonaVar)
       .filter((c) => {
+        if (c.isUnlockedByPortalStaff) return true;
         const cat = c.sportCategory ?? 'REGOLARE';
         return cat === 'ALLARME_ROSSO' || cat === 'ATTENZIONE' || cat === 'SOTTO_OSSERVAZIONE';
       })
@@ -302,7 +303,7 @@ export function OfficialLeagueSection() {
     if (!zonaVarData) return 0;
     return zonaVarData.clubs.filter(
       (c) =>
-        (c.sportCategory ?? 'REGOLARE') === 'ALLARME_ROSSO' &&
+        ((c.sportCategory ?? 'REGOLARE') === 'ALLARME_ROSSO' || Boolean(c.isUnlockedByPortalStaff)) &&
         c.availabilityStatus === 'LIBERA' &&
         !c.isHiddenInZonaVar &&
         !c.isBlockedInZonaVar
@@ -877,11 +878,16 @@ export function OfficialLeagueSection() {
                 {filteredZonaVarClubs.map((club) => {
                   const isLibera = club.availabilityStatus === 'LIBERA';
                   const sportCategory = club.sportCategory ?? 'REGOLARE';
-                  const isHiddenOrBlocked = club.isHiddenInZonaVar || club.isBlockedInZonaVar || club.availabilityStatus === 'NASCOSTA' || club.availabilityStatus === 'BLOCCATA';
+                  const isStaffUnlocked = Boolean(club.isUnlockedByPortalStaff);
+                  const isHiddenOrBlocked =
+                    club.isHiddenInZonaVar ||
+                    club.isBlockedInZonaVar ||
+                    club.availabilityStatus === 'NASCOSTA' ||
+                    club.availabilityStatus === 'BLOCCATA';
 
                   let eligibilityLabel = '';
                   let eligibilityStyle = '';
-                  if (sportCategory === 'ALLARME_ROSSO' && isLibera && !isHiddenOrBlocked) {
+                  if ((sportCategory === 'ALLARME_ROSSO' || isStaffUnlocked) && isLibera && !isHiddenOrBlocked) {
                     eligibilityLabel = 'SELEZIONABILE';
                     eligibilityStyle = 'bg-emerald-50 text-emerald-800 border-emerald-300';
                   } else if ((sportCategory === 'ATTENZIONE' || sportCategory === 'SOTTO_OSSERVAZIONE') && isLibera && !isHiddenOrBlocked) {
@@ -895,7 +901,7 @@ export function OfficialLeagueSection() {
                   let rightBadgeLabel: string = club.availabilityStatus;
                   let rightBadgeStyle = isLibera ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900';
 
-                  if (sportCategory === 'ALLARME_ROSSO') {
+                  if (sportCategory === 'ALLARME_ROSSO' || isStaffUnlocked) {
                     if (isLibera && !isHiddenOrBlocked) {
                       rightBadgeLabel = 'SELEZIONABILE';
                       rightBadgeStyle = 'bg-emerald-100 text-emerald-800';
@@ -941,6 +947,11 @@ export function OfficialLeagueSection() {
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100">
+                        {isStaffUnlocked && (
+                          <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200">
+                            SBLOCCO STAFF
+                          </span>
+                        )}
                         {sportCategory === 'ALLARME_ROSSO' && (
                           <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-red-100 text-red-800 border border-red-200">
                             ALLARME ROSSO

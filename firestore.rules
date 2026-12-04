@@ -561,6 +561,55 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidSquadraSbloccataPortale(data) {
+      return data.keys().hasAll([
+          'lockId',
+          'clubId',
+          'normalizedKey',
+          'nomeSquadra',
+          'serie',
+          'serieKey',
+          'motivo',
+          'sbloccata',
+          'sbloccataDaUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'lockId',
+          'clubId',
+          'normalizedKey',
+          'nomeSquadra',
+          'serie',
+          'serieKey',
+          'motivo',
+          'sbloccata',
+          'sbloccataDaUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.lockId) &&
+        data.clubId is string &&
+        data.clubId.size() <= 128 &&
+        data.normalizedKey is string &&
+        data.normalizedKey.size() <= 128 &&
+        data.nomeSquadra is string &&
+        data.nomeSquadra.size() >= 1 &&
+        data.nomeSquadra.size() <= 120 &&
+        data.serie is string &&
+        data.serie.size() <= 60 &&
+        data.serieKey is string &&
+        data.serieKey.size() <= 40 &&
+        data.motivo is string &&
+        data.motivo.size() <= 300 &&
+        data.sbloccata is bool &&
+        data.sbloccataDaUid is string &&
+        data.sbloccataDaUid.size() >= 1 &&
+        data.sbloccataDaUid.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Rules
     // -------------------------------------------------------------------------
@@ -831,6 +880,33 @@ service cloud.firestore {
         incoming().lockId == lockId &&
         incoming().createdAt == existing().createdAt &&
         incoming().bloccataDaUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(lockId);
+    }
+
+    // Sblocchi manuali squadre Zona VAR gestiti dallo Staff del portale
+    // (es. abbandono allenatore su club non in Allarme Rosso o precedentemente bloccati):
+    // lettura pubblica consentita (solo riferimenti squadra, zero dati personali);
+    // scrittura ed eliminazione riservate esclusivamente agli amministratori.
+    match /squadre_sbloccate_portale/{lockId} {
+      allow get, list: if true;
+
+      allow create: if isAdmin() &&
+        isValidId(lockId) &&
+        isValidSquadraSbloccataPortale(incoming()) &&
+        incoming().lockId == lockId &&
+        incoming().sbloccata == true &&
+        incoming().sbloccataDaUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isAdmin() &&
+        isValidId(lockId) &&
+        isValidSquadraSbloccataPortale(incoming()) &&
+        incoming().lockId == lockId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().sbloccataDaUid == request.auth.uid &&
         incoming().updatedAt == request.time;
 
       allow delete: if isAdmin() && isValidId(lockId);

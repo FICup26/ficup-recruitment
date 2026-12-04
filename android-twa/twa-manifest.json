@@ -1,0 +1,52 @@
+{
+  "packageId": "app.web.ficup.twa",
+  "host": "ficup.web.app",
+  "name": "FICUP",
+  "launcherName": "FICUP",
+  "display": "standalone",
+  "themeColor": "#0B1F4D",
+  "themeColorDark": "#0B1F4D",
+  "navigationColor": "#0B1F4D",
+  "navigationColorDark": "#0B1F4D",
+  "navigationDividerColor": "#0B1F4D",
+  "navigationDividerColorDark": "#0B1F4D",
+  "backgroundColor": "#0B1F4D",
+  "enableNotifications": false,
+  "startUrl": "/",
+  "iconUrl": "https://ficup.web.app/pwa-512x512.png",
+  "maskableIconUrl": "https://ficup.web.app/pwa-maskable-512x512.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "/root/.ficup-android-keys/ficup-release.keystore",
+    "alias": "ficup-release"
+  },
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "shortcuts": [],
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://ficup.web.app/manifest.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {},
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://ficup.web.app/",
+  "minSdkVersion": 24,
+  "orientation": "portrait",
+  "fingerprints": [
+    {
+      "name": "FICUP Release Key",
+      "value": "B7:CA:4F:5D:51:FB:3F:C5:A8:A6:FA:2E:CE:BA:9A:A9:87:B4:E6:63:60:40:C4:13:9C:16:CB:07:06:8A:15:CB"
+    }
+  ],
+  "additionalTrustedOrigins": [],
+  "retainedBundles": [],
+  "protocolHandlers": [],
+  "fileHandlers": [],
+  "launchHandlerClientMode": "",
+  "displayOverride": [],
+  "appVersion": "1.0.0"
+}

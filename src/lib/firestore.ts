@@ -2241,6 +2241,7 @@ export async function blockTeamInPortalZonaVar(params: {
   const safeLockId = sanitizePortalLockId(params.lockId);
   const path = `squadre_bloccate_portale/${safeLockId}`;
   const docRef = doc(firestore, 'squadre_bloccate_portale', safeLockId);
+  const unlockRef = doc(firestore, 'squadre_sbloccate_portale', safeLockId);
   const motivo =
     (params.motivo ?? '').trim().slice(0, 300) ||
     'Squadra bloccata dallo Staff del portale (già occupata o non disponibile).';
@@ -2280,6 +2281,16 @@ export async function blockTeamInPortalZonaVar(params: {
         updatedAt: serverTimestamp(),
       });
     }
+
+    // Best-effort cleanup of any previous Staff unlock for the same club
+    try {
+      const unlockSnap = await getDoc(unlockRef);
+      if (unlockSnap.exists()) {
+        await deleteDoc(unlockRef);
+      }
+    } catch {
+      // Ignore if rules for squadre_sbloccate_portale are not yet active
+    }
   } catch (error) {
     if (isPermissionDeniedError(error)) {
       throw new Error(
@@ -2306,3 +2317,143 @@ export async function unblockTeamInPortalZonaVar(lockId: string): Promise<void> 
   }
 }
 
+// =============================================================================
+// 6. SBLOCCHI MANUALI STAFF SQUADRE ZONA VAR (/squadre_sbloccate_portale)
+// =============================================================================
+
+export interface SquadraSbloccataPortaleRecord {
+  lockId: string;
+  clubId: string;
+  normalizedKey: string;
+  nomeSquadra: string;
+  serie: string;
+  serieKey: string;
+  motivo: string;
+  sbloccata: boolean;
+  sbloccataDaUid: string;
+  createdAt: Date | null;
+  updatedAt: Date | null;
+}
+
+export async function fetchSquadreSbloccatePortaleMap(): Promise<
+  Record<string, SquadraSbloccataPortaleRecord>
+> {
+  if (!db) {
+    return {};
+  }
+  const path = 'squadre_sbloccate_portale';
+  try {
+    const snap = await getDocs(collection(db, path));
+    const result: Record<string, SquadraSbloccataPortaleRecord> = {};
+    snap.docs.forEach((d) => {
+      const data = d.data();
+      const lockId = String(data.lockId ?? d.id).trim();
+      if (!lockId) return;
+      result[lockId] = {
+        lockId,
+        clubId: String(data.clubId ?? ''),
+        normalizedKey: String(data.normalizedKey ?? ''),
+        nomeSquadra: String(data.nomeSquadra ?? ''),
+        serie: String(data.serie ?? ''),
+        serieKey: String(data.serieKey ?? ''),
+        motivo: String(data.motivo ?? ''),
+        sbloccata: data.sbloccata !== false,
+        sbloccataDaUid: String(data.sbloccataDaUid ?? ''),
+        createdAt: toDateOrNull(data.createdAt),
+        updatedAt: toDateOrNull(data.updatedAt),
+      };
+    });
+    return result;
+  } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      return {};
+    }
+    return {};
+  }
+}
+
+export async function unlockTeamInPortalZonaVar(params: {
+  lockId: string;
+  clubId: string;
+  normalizedKey: string;
+  nomeSquadra: string;
+  serie: string;
+  serieKey: string;
+  motivo?: string;
+  adminUser: User;
+}): Promise<void> {
+  const firestore = requireDb();
+  const safeLockId = sanitizePortalLockId(params.lockId);
+  const path = `squadre_sbloccate_portale/${safeLockId}`;
+  const unlockRef = doc(firestore, 'squadre_sbloccate_portale', safeLockId);
+  const blockRef = doc(firestore, 'squadre_bloccate_portale', safeLockId);
+  const motivo =
+    (params.motivo ?? '').trim().slice(0, 300) ||
+    'Abbandono allenatore — squadra resa selezionabile dallo Staff.';
+
+  try {
+    const existingSnap = await getDoc(unlockRef);
+    if (existingSnap.exists()) {
+      await setDoc(
+        unlockRef,
+        {
+          lockId: safeLockId,
+          clubId: params.clubId.trim().slice(0, 128),
+          normalizedKey: params.normalizedKey.trim().slice(0, 128),
+          nomeSquadra: params.nomeSquadra.trim().slice(0, 120) || safeLockId,
+          serie: params.serie.trim().slice(0, 60),
+          serieKey: params.serieKey.trim().slice(0, 40),
+          motivo,
+          sbloccata: true,
+          sbloccataDaUid: params.adminUser.uid,
+          createdAt: existingSnap.data().createdAt ?? serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: false }
+      );
+    } else {
+      await setDoc(unlockRef, {
+        lockId: safeLockId,
+        clubId: params.clubId.trim().slice(0, 128),
+        normalizedKey: params.normalizedKey.trim().slice(0, 128),
+        nomeSquadra: params.nomeSquadra.trim().slice(0, 120) || safeLockId,
+        serie: params.serie.trim().slice(0, 60),
+        serieKey: params.serieKey.trim().slice(0, 40),
+        motivo,
+        sbloccata: true,
+        sbloccataDaUid: params.adminUser.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    // Remove any portal block on the same club so the unlock takes immediate effect
+    const blockSnap = await getDoc(blockRef).catch(() => null);
+    if (blockSnap?.exists()) {
+      await deleteDoc(blockRef);
+    }
+  } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      throw new Error(
+        "Permessi Firestore insufficienti per rendere selezionabile la squadra su 'squadre_sbloccate_portale'. Verifica che le regole aggiornate in firestore.rules siano pubblicate sul progetto candidature-ficup."
+      );
+    }
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function revokeUnlockTeamInPortalZonaVar(lockId: string): Promise<void> {
+  const firestore = requireDb();
+  const safeLockId = sanitizePortalLockId(lockId);
+  const path = `squadre_sbloccate_portale/${safeLockId}`;
+  try {
+    await deleteDoc(doc(firestore, 'squadre_sbloccate_portale', safeLockId));
+  } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      throw new Error(
+        "Permessi Firestore insufficienti per revocare lo sblocco su 'squadre_sbloccate_portale'. Verifica che le regole aggiornate in firestore.rules siano pubblicate sul progetto candidature-ficup."
+      );
+    }
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}

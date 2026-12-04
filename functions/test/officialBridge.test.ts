@@ -4,12 +4,13 @@ import test from 'node:test';
 import { createOfficialApiApp } from '../src/app';
 import { ReadOnlyMemoryCache } from '../src/cache';
 import { isOriginAllowed } from '../src/config';
-import type { PortalStateAdapter } from '../src/firebaseAdmin';
+import type { PortalStateAdapter, PortalTeamOverrideRecord } from '../src/firebaseAdmin';
 import { OfficialFicupService, type OfficialDocReader } from '../src/officialService';
 import {
   assertAllowedOfficialDocPath,
   buildClubMatchKeys,
   FORBIDDEN_COLLECTIONS,
+  normalizeCompactLookupKey,
   normalizeLookupKey,
   resolveCanonicalLockId,
   TeamConflictError,
@@ -18,7 +19,12 @@ import {
 
 interface MockPortalStore {
   registrationOpen: boolean;
-  locks: Map<string, { candidaturaId: string; matchKeys: string[]; statoAssegnazione: string }>;
+  locks: Map<
+    string,
+    { candidaturaId: string; matchKeys: string[]; statoAssegnazione: string; updatedAtMs: number }
+  >;
+  blockedLocks: Map<string, PortalTeamOverrideRecord>;
+  unlockedLocks: Map<string, PortalTeamOverrideRecord>;
   candidature: Array<Record<string, unknown>>;
   extraReservedNames: Set<string>;
 }
@@ -30,31 +36,67 @@ function createMockPortalAdapter(): {
   const store: MockPortalStore = {
     registrationOpen: true,
     locks: new Map(),
+    blockedLocks: new Map(),
+    unlockedLocks: new Map(),
     candidature: [],
     extraReservedNames: new Set(),
   };
 
-  const adapter: PortalStateAdapter = {
-    readPortalReservationKeys: async () => {
-      const keys = new Set<string>(store.extraReservedNames);
-      for (const [lockId, lock] of store.locks.entries()) {
-        if (lock.statoAssegnazione === 'RILASCIATA') continue;
-        keys.add(normalizeLookupKey(lockId));
-        for (const mk of lock.matchKeys) {
-          keys.add(normalizeLookupKey(mk));
-        }
+  const buildOverrides = () => {
+    const reservedUpdatedAtByKey = new Map<string, number>();
+    for (const extra of store.extraReservedNames) {
+      reservedUpdatedAtByKey.set(normalizeLookupKey(extra), Number.MAX_SAFE_INTEGER);
+    }
+    for (const [lockId, lock] of store.locks.entries()) {
+      if (lock.statoAssegnazione === 'RILASCIATA') continue;
+      reservedUpdatedAtByKey.set(normalizeLookupKey(lockId), lock.updatedAtMs);
+      for (const mk of lock.matchKeys) {
+        reservedUpdatedAtByKey.set(normalizeLookupKey(mk), lock.updatedAtMs);
+        reservedUpdatedAtByKey.set(normalizeCompactLookupKey(mk), lock.updatedAtMs);
       }
-      return keys;
-    },
+    }
+
+    const blockedByKey = new Map<string, PortalTeamOverrideRecord>();
+    for (const [lockId, rec] of store.blockedLocks.entries()) {
+      blockedByKey.set(normalizeLookupKey(lockId), rec);
+      if (rec.clubId) blockedByKey.set(normalizeLookupKey(rec.clubId), rec);
+      if (rec.nomeSquadra) blockedByKey.set(normalizeLookupKey(rec.nomeSquadra), rec);
+    }
+
+    const unlockedByKey = new Map<string, PortalTeamOverrideRecord>();
+    for (const [lockId, rec] of store.unlockedLocks.entries()) {
+      unlockedByKey.set(normalizeLookupKey(lockId), rec);
+      if (rec.clubId) unlockedByKey.set(normalizeLookupKey(rec.clubId), rec);
+      if (rec.nomeSquadra) unlockedByKey.set(normalizeLookupKey(rec.nomeSquadra), rec);
+    }
+
+    return { reservedUpdatedAtByKey, blockedByKey, unlockedByKey };
+  };
+
+  const adapter: PortalStateAdapter = {
+    readPortalReservationKeys: async () => new Set(buildOverrides().reservedUpdatedAtByKey.keys()),
+    readPortalZonaVarOverrides: async () => buildOverrides(),
     isPortalRegistrationOpen: async () => store.registrationOpen,
     commitCandidaturaWithTeamReservation: async ({ submission, verifiedClub }) => {
       const lockId = resolveCanonicalLockId(verifiedClub);
+      const unlockRec = store.unlockedLocks.get(lockId);
+      const blockRec = store.blockedLocks.get(lockId);
+      if (blockRec && (!unlockRec || blockRec.updatedAtMs >= unlockRec.updatedAtMs)) {
+        throw new TeamConflictError(
+          blockRec.motivo || 'Squadra bloccata dallo Staff del portale.',
+          'TEAM_NOT_AVAILABLE'
+        );
+      }
+
       const existing = store.locks.get(lockId);
       if (existing && existing.statoAssegnazione !== 'RILASCIATA') {
-        throw new TeamConflictError(
-          'Squadra già prenotata da un altro candidato in concorrenza.',
-          'TEAM_ALREADY_ASSIGNED'
-        );
+        const superseded = Boolean(unlockRec && unlockRec.updatedAtMs >= existing.updatedAtMs);
+        if (!superseded) {
+          throw new TeamConflictError(
+            'Squadra già prenotata da un altro candidato in concorrenza.',
+            'TEAM_ALREADY_ASSIGNED'
+          );
+        }
       }
 
       const id = `cand-${store.candidature.length + 1}`;
@@ -63,7 +105,9 @@ function createMockPortalAdapter(): {
         candidaturaId: id,
         matchKeys: buildClubMatchKeys(verifiedClub),
         statoAssegnazione: 'RISERVATA',
+        updatedAtMs: Date.now() + 1,
       });
+      store.unlockedLocks.delete(lockId);
       store.candidature.push({
         id,
         codiceCandidatura,
@@ -74,6 +118,24 @@ function createMockPortalAdapter(): {
         stato: 'NUOVO',
       });
 
+      return {
+        id,
+        codiceCandidatura,
+        accettazioneSyncedOnFirestore: true,
+      };
+    },
+    commitPortalFreeCandidatura: async ({ submission }) => {
+      const id = `cand-${store.candidature.length + 1}`;
+      const codiceCandidatura = `FICUP26-TST${String(store.candidature.length + 1).padStart(3, '0')}`;
+      store.candidature.push({
+        id,
+        codiceCandidatura,
+        nome: submission.nome,
+        cognome: submission.cognome,
+        emailFantaleghe: submission.emailFantaleghe,
+        nomeSquadra: 'CANDIDATURA LIBERA',
+        stato: 'NUOVO',
+      });
       return {
         id,
         codiceCandidatura,
@@ -832,4 +894,92 @@ test('Superlega main_data: parses nested data[] giornate, computes cumulativeTop
   });
 });
 
+test('Portal Staff Overrides: unlock makes hidden/blocked/assigned club selectable and block hides free club', async () => {
+  await withTestServer(async (baseUrl, _readCounts, store) => {
+    // 1. Staff blocks 'Real Test FC' -> disappears from /available-teams and returns 409
+    store.blockedLocks.set('club_club_001', {
+      lockId: 'club_club_001',
+      clubId: 'club-001',
+      normalizedKey: 'club-001',
+      nomeSquadra: 'Real Test FC',
+      motivo: 'Bloccata da Staff',
+      updatedAtMs: 1000,
+    });
+
+    // 2. Staff unlocks 'Bloccata City' (officially blocked in Zona VAR) and 'Hidden FC' (hidden)
+    store.unlockedLocks.set('club_club_004', {
+      lockId: 'club_club_004',
+      clubId: 'club-004',
+      normalizedKey: 'club-004',
+      nomeSquadra: 'Bloccata City',
+      motivo: 'Abbandono allenatore',
+      updatedAtMs: 2000,
+    });
+    store.unlockedLocks.set('club_club_002', {
+      lockId: 'club_club_002',
+      clubId: 'club-002',
+      normalizedKey: 'club-002',
+      nomeSquadra: 'Hidden FC',
+      motivo: 'Abbandono allenatore',
+      updatedAtMs: 2000,
+    });
+
+    const availRes = await fetch(`${baseUrl}/available-teams`);
+    assert.equal(availRes.status, 200);
+    const availBody = (await availRes.json()) as {
+      totalFreeTeams: number;
+      teams: Array<{
+        id: string;
+        clubId: string;
+        normalizedKey: string;
+        serieKey: string;
+        nome: string;
+        isUnlockedByPortalStaff?: boolean;
+      }>;
+    };
+
+    assert.equal(availBody.totalFreeTeams, 3); // Libera B FC + Bloccata City + Hidden FC
+    assert.deepEqual(
+      availBody.teams.map((t) => t.nome).sort(),
+      ['Bloccata City', 'Hidden FC', 'Libera B FC']
+    );
+    const unlockedCity = availBody.teams.find((t) => t.nome === 'Bloccata City')!;
+    assert.equal(unlockedCity.isUnlockedByPortalStaff, true);
+
+    // 3. Blocked club submission fails with 409
+    const blockedAttempt = await fetch(`${baseUrl}/candidature`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(
+        buildCandidaturePayload({
+          id: 'c1',
+          clubId: 'club-001',
+          normalizedKey: 'club-001',
+          serieKey: 'serie_a',
+          nome: 'Real Test FC',
+        })
+      ),
+    });
+    assert.equal(blockedAttempt.status, 409);
+
+    // 4. Unlocked club submission succeeds atomically and consumes the unlock
+    const [okRace, failRace] = await Promise.all([
+      fetch(`${baseUrl}/candidature`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(buildCandidaturePayload(unlockedCity, 'U1')),
+      }),
+      fetch(`${baseUrl}/candidature`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(buildCandidaturePayload(unlockedCity, 'U2')),
+      }),
+    ]);
+    assert.deepEqual([okRace.status, failRace.status].sort((a, b) => a - b), [201, 409]);
+
+    const afterAvail = await fetch(`${baseUrl}/available-teams`);
+    const afterBody = (await afterAvail.json()) as { teams: Array<{ nome: string }> };
+    assert.equal(afterBody.teams.some((t) => t.nome === 'Bloccata City'), false);
+  });
+});
 

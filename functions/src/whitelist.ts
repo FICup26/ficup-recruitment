@@ -411,7 +411,9 @@ export function normalizeSerieKey(value: string): string {
   return clean;
 }
 
-export function resolveClubStandingsLink(club: OfficialClub): string {
+export function resolveClubStandingsLink(
+  club: Pick<OfficialClub, 'nome' | 'nomeClub' | 'linkedClassificaKey'>
+): string {
   return club.linkedClassificaKey || club.nome || club.nomeClub;
 }
 

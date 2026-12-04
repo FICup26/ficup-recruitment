@@ -592,6 +592,78 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SquadraBloccataPortale": {
+      "title": "SquadraBloccataPortale",
+      "description": "Blocco manuale lato portale di una squadra Zona VAR gestito dallo staff (zero dati personali).",
+      "type": "object",
+      "properties": {
+        "lockId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clubId": { "type": "string", "maxLength": 128 },
+        "normalizedKey": { "type": "string", "maxLength": 128 },
+        "nomeSquadra": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "serie": { "type": "string", "maxLength": 60 },
+        "serieKey": { "type": "string", "maxLength": 40 },
+        "motivo": { "type": "string", "maxLength": 300 },
+        "bloccata": { "type": "boolean" },
+        "bloccataDaUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "lockId",
+        "clubId",
+        "normalizedKey",
+        "nomeSquadra",
+        "serie",
+        "serieKey",
+        "motivo",
+        "bloccata",
+        "bloccataDaUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SquadraSbloccataPortale": {
+      "title": "SquadraSbloccataPortale",
+      "description": "Sblocco manuale lato portale di una squadra Zona VAR resa selezionabile dallo staff (es. abbandono allenatore, zero dati personali).",
+      "type": "object",
+      "properties": {
+        "lockId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clubId": { "type": "string", "maxLength": 128 },
+        "normalizedKey": { "type": "string", "maxLength": 128 },
+        "nomeSquadra": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "serie": { "type": "string", "maxLength": 60 },
+        "serieKey": { "type": "string", "maxLength": 40 },
+        "motivo": { "type": "string", "maxLength": 300 },
+        "sbloccata": { "type": "boolean" },
+        "sbloccataDaUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "lockId",
+        "clubId",
+        "normalizedKey",
+        "nomeSquadra",
+        "serie",
+        "serieKey",
+        "motivo",
+        "sbloccata",
+        "sbloccataDaUid",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -648,6 +720,18 @@
         "$ref": "#/entities/WhatsappAutorizzazione"
       },
       "description": "Autorizzazioni di accesso WhatsApp e riferimenti squadra riservati allo staff."
+    },
+    "/squadre_bloccate_portale/{lockId}": {
+      "schema": {
+        "$ref": "#/entities/SquadraBloccataPortale"
+      },
+      "description": "Blocchi manuali lato portale per nascondere squadre gia occupate (soli riferimenti club)."
+    },
+    "/squadre_sbloccate_portale/{lockId}": {
+      "schema": {
+        "$ref": "#/entities/SquadraSbloccataPortale"
+      },
+      "description": "Sblocchi manuali lato portale gestiti dallo staff per rendere selezionabili club Zona VAR (es. abbandono allenatore)."
     }
   }
 }

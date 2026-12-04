@@ -7,6 +7,7 @@ import {
   Loader2,
   Lock,
   RefreshCw,
+  RotateCcw,
   Search,
   Server,
   ShieldAlert,
@@ -15,12 +16,14 @@ import {
   Unlock,
   UserCheck,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { auth, firebaseConfigStatus } from '../lib/firebase';
 import {
   blockTeamInPortalZonaVar,
+  revokeUnlockTeamInPortalZonaVar,
   sanitizePortalLockId,
   unblockTeamInPortalZonaVar,
+  unlockTeamInPortalZonaVar,
 } from '../lib/firestore';
 import {
   clearOfficialClientCache,
@@ -112,17 +115,22 @@ export function AdminZonaVarSection() {
   const [searchTerm, setSearchTerm] = useState('');
   const [serieFilter, setSerieFilter] = useState<'TUTTE' | AllowedSerieKey>('TUTTE');
   const [categoryFilter, setCategoryFilter] = useState<
-    'CRITICHE' | 'ALLARME_ROSSO' | 'ATTENZIONE' | 'SOTTO_OSSERVAZIONE' | 'TUTTE'
+    'CRITICHE' | 'ALLARME_ROSSO' | 'ATTENZIONE' | 'SOTTO_OSSERVAZIONE' | 'SBLOCCATE_STAFF' | 'TUTTE'
   >('CRITICHE');
   const [statusFilter, setStatusFilter] = useState<'TUTTE' | 'SELEZIONABILI' | AvailabilityStatus>('TUTTE');
   const [selectedStandingSerie, setSelectedStandingSerie] = useState<AllowedSerieKey>('serie_a');
   const [blockTargetClub, setBlockTargetClub] = useState<ZonaVarAnnotatedClub | null>(null);
   const [blockReason, setBlockReason] = useState('Squadra già occupata / assegnata');
+  const [unlockTargetClub, setUnlockTargetClub] = useState<ZonaVarAnnotatedClub | null>(null);
+  const [unlockReason, setUnlockReason] = useState(
+    'Abbandono allenatore — squadra resa selezionabile dallo staff'
+  );
   const [actionBusyLockId, setActionBusyLockId] = useState<string | null>(null);
   const [actionFeedback, setActionFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
   } | null>(null);
+  const actionBannerRef = useRef<HTMLDivElement | null>(null);
 
   const loadLiveZonaVar = useCallback(async (bypassCache = false) => {
     setLoading(true);
@@ -257,9 +265,103 @@ export function AdminZonaVarSection() {
     }
   };
 
+  const openUnlockPrompt = useCallback((club: ZonaVarAnnotatedClub) => {
+    setActionFeedback(null);
+    setBlockTargetClub(null);
+    setUnlockReason('Abbandono allenatore — squadra resa selezionabile dallo staff');
+    setUnlockTargetClub(club);
+    window.setTimeout(() => {
+      actionBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 40);
+  }, []);
+
+  const openBlockPrompt = useCallback((club: ZonaVarAnnotatedClub) => {
+    setActionFeedback(null);
+    setUnlockTargetClub(null);
+    setBlockReason('Squadra già occupata / assegnata');
+    setBlockTargetClub(club);
+    window.setTimeout(() => {
+      actionBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 40);
+  }, []);
+
+  const handleConfirmUnlockClub = async () => {
+    if (!unlockTargetClub) return;
+    const currentUser = auth?.currentUser;
+    if (!currentUser) {
+      setActionFeedback({
+        type: 'error',
+        message: 'Sessione staff non disponibile. Effettua nuovamente l’accesso.',
+      });
+      return;
+    }
+
+    const lockId = resolveClubLockId(unlockTargetClub);
+    setActionBusyLockId(lockId);
+    setActionFeedback(null);
+
+    try {
+      await unlockTeamInPortalZonaVar({
+        lockId,
+        clubId: unlockTargetClub.clubId || unlockTargetClub.id || lockId,
+        normalizedKey: unlockTargetClub.normalizedKey || lockId,
+        nomeSquadra: unlockTargetClub.nome,
+        serie: unlockTargetClub.serie || unlockTargetClub.serieKey,
+        serieKey: unlockTargetClub.serieKey,
+        motivo: unlockReason,
+        adminUser: currentUser,
+      });
+      clearOfficialClientCache();
+      const targetName = unlockTargetClub.nome;
+      setUnlockTargetClub(null);
+      await loadLiveZonaVar(true);
+      setActionFeedback({
+        type: 'success',
+        message: `Squadra "${targetName}" sbloccata e resa selezionabile: ora è disponibile nel Wizard di candidatura, in Zona VAR pubblica e in Crea Inserzione.`,
+      });
+    } catch (err) {
+      setActionFeedback({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Impossibile rendere selezionabile la squadra sul portale.',
+      });
+    } finally {
+      setActionBusyLockId(null);
+    }
+  };
+
+  const handleRevokeUnlockClub = async (club: ZonaVarAnnotatedClub) => {
+    const lockId = resolveClubLockId(club);
+    setActionBusyLockId(lockId);
+    setActionFeedback(null);
+
+    try {
+      await revokeUnlockTeamInPortalZonaVar(lockId);
+      clearOfficialClientCache();
+      await loadLiveZonaVar(true);
+      setActionFeedback({
+        type: 'success',
+        message: `Sblocco staff revocato per "${club.nome}". Il club torna al suo stato ufficiale Zona VAR.`,
+      });
+    } catch (err) {
+      setActionFeedback({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Impossibile revocare lo sblocco staff sul portale.',
+      });
+    } finally {
+      setActionBusyLockId(null);
+    }
+  };
+
   const isClubSelectable = useCallback((club: StaffZonaVarResponse['clubs'][number]) => {
+    const isUnlocked = Boolean(club.isUnlockedByPortalStaff);
     return (
-      (club.sportCategory ?? 'REGOLARE') === 'ALLARME_ROSSO' &&
+      ((club.sportCategory ?? 'REGOLARE') === 'ALLARME_ROSSO' || isUnlocked) &&
       club.availabilityStatus === 'LIBERA' &&
       club.isSelectable &&
       !club.isHiddenInZonaVar &&
@@ -282,6 +384,7 @@ export function AdminZonaVarSection() {
         redCount: 0,
         attentionCount: 0,
         observationCount: 0,
+        staffUnlockedCount: 0,
         selectableBySerie: emptyBySerie,
       };
     }
@@ -290,6 +393,7 @@ export function AdminZonaVarSection() {
     let redCount = 0;
     let attentionCount = 0;
     let observationCount = 0;
+    let staffUnlockedCount = 0;
     const selectableBySerie = { ...emptyBySerie };
 
     for (const club of data.clubs) {
@@ -297,8 +401,14 @@ export function AdminZonaVarSection() {
       if (cat === 'ALLARME_ROSSO') redCount += 1;
       else if (cat === 'ATTENZIONE') attentionCount += 1;
       else if (cat === 'SOTTO_OSSERVAZIONE') observationCount += 1;
+      if (club.isUnlockedByPortalStaff) staffUnlockedCount += 1;
 
-      if (cat === 'ALLARME_ROSSO' || cat === 'ATTENZIONE' || cat === 'SOTTO_OSSERVAZIONE') {
+      if (
+        cat === 'ALLARME_ROSSO' ||
+        cat === 'ATTENZIONE' ||
+        cat === 'SOTTO_OSSERVAZIONE' ||
+        Boolean(club.isUnlockedByPortalStaff)
+      ) {
         criticalCount += 1;
       }
 
@@ -316,6 +426,7 @@ export function AdminZonaVarSection() {
       redCount,
       attentionCount,
       observationCount,
+      staffUnlockedCount,
       selectableBySerie,
     };
   }, [data, isClubSelectable]);
@@ -328,7 +439,16 @@ export function AdminZonaVarSection() {
     return data.clubs.filter((club) => {
       const cat = club.sportCategory ?? 'REGOLARE';
       if (categoryFilter === 'CRITICHE') {
-        if (cat !== 'ALLARME_ROSSO' && cat !== 'ATTENZIONE' && cat !== 'SOTTO_OSSERVAZIONE') {
+        if (
+          cat !== 'ALLARME_ROSSO' &&
+          cat !== 'ATTENZIONE' &&
+          cat !== 'SOTTO_OSSERVAZIONE' &&
+          !club.isUnlockedByPortalStaff
+        ) {
+          return false;
+        }
+      } else if (categoryFilter === 'SBLOCCATE_STAFF') {
+        if (!club.isUnlockedByPortalStaff) {
           return false;
         }
       } else if (categoryFilter !== 'TUTTE' && cat !== categoryFilter) {
@@ -355,6 +475,33 @@ export function AdminZonaVarSection() {
       );
     });
   }, [data, searchTerm, serieFilter, categoryFilter, statusFilter, isClubSelectable]);
+
+  const hiddenDirectorySearchCount = useMemo(() => {
+    if (!data || categoryFilter === 'TUTTE') {
+      return 0;
+    }
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) {
+      return 0;
+    }
+    const totalMatches = data.clubs.filter((club) => {
+      if (serieFilter !== 'TUTTE' && club.serieKey !== serieFilter) {
+        return false;
+      }
+      if (statusFilter === 'SELEZIONABILI') {
+        if (!isClubSelectable(club)) return false;
+      } else if (statusFilter !== 'TUTTE' && club.availabilityStatus !== statusFilter) {
+        return false;
+      }
+      return (
+        club.nome.toLowerCase().includes(q) ||
+        club.nomeClub.toLowerCase().includes(q) ||
+        club.clubId.toLowerCase().includes(q) ||
+        club.serie.toLowerCase().includes(q)
+      );
+    }).length;
+    return Math.max(0, totalMatches - filteredClubs.length);
+  }, [data, categoryFilter, searchTerm, serieFilter, statusFilter, isClubSelectable, filteredClubs.length]);
 
   const currentStanding = data?.standingsBySerie[selectedStandingSerie] ?? null;
 
@@ -429,10 +576,10 @@ export function AdminZonaVarSection() {
         <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-4 text-xs text-sky-950 space-y-1.5">
           <p className="font-bold text-[#0B1F4D] inline-flex items-center gap-1.5">
             <Info className="w-4 h-4 text-[#0284C7] shrink-0" />
-            <span>Blocco immediato delle squadre occupate (lato portale)</span>
+            <span>Sblocco &amp; blocco immediato squadre (lato portale)</span>
           </p>
           <p className="leading-relaxed text-sky-900">
-            Quando un candidato sceglie una squadra selezionabile o la squadra viene assegnata dallo staff, puoi usare il pulsante <strong>Blocca per utenti</strong> nella tabella qui sotto: la squadra passa subito a stato <strong>BLOCCATA</strong> sul portale (<span className="font-mono-tabular">candidature-ficup</span>), sparisce dal Wizard di candidatura, dalla Zona VAR pubblica e da <strong>Crea Inserzione</strong>, senza modificare i dati dell&apos;app ufficiale FICUP (<span className="font-mono-tabular">ficup-c9186</span>). Puoi sbloccarla in qualsiasi momento se torna libera.
+            Se un allenatore abbandona un club, usa <strong>Rendi selezionabile</strong> per sbloccare qualsiasi squadra (anche <em>Regolare</em>, <em>Attenzione</em>, <em>Bloccata</em>, <em>Nascosta</em> o <em>Assegnata</em>): il club diventa subito <strong>LIBERA</strong> nel Wizard, nella Zona VAR pubblica e in <strong>Crea Inserzione</strong> senza toccare <span className="font-mono-tabular">ficup-c9186</span>. Per cercare subito anche club non in criticità seleziona <em>Directory Completa</em>. Con <strong>Blocca per utenti</strong> nascondi invece le squadre già assegnate.
           </p>
         </div>
 
@@ -515,7 +662,7 @@ export function AdminZonaVarSection() {
                 Disponibilità Subentri Selezionabili per Serie
               </p>
               <span className="text-xs font-mono-tabular font-bold text-emerald-700">
-                Totale selezionabili (Allarme Rosso + Libera): {zonaVarStats.selectableCount}
+                Totale selezionabili (Allarme Rosso + Sblocchi Staff): {zonaVarStats.selectableCount}
               </span>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
@@ -570,13 +717,14 @@ export function AdminZonaVarSection() {
                       | 'ALLARME_ROSSO'
                       | 'ATTENZIONE'
                       | 'SOTTO_OSSERVAZIONE'
+                      | 'SBLOCCATE_STAFF'
                       | 'TUTTE'
                   )
                 }
                 className="min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-medium text-slate-800"
               >
                 <option value="CRITICHE">
-                  Criticità Zona VAR ({zonaVarStats.criticalCount})
+                  Criticità &amp; Sblocchi Staff ({zonaVarStats.criticalCount})
                 </option>
                 <option value="ALLARME_ROSSO">
                   Allarme Rosso ({zonaVarStats.redCount})
@@ -586,6 +734,9 @@ export function AdminZonaVarSection() {
                 </option>
                 <option value="SOTTO_OSSERVAZIONE">
                   Sotto Osservazione ({zonaVarStats.observationCount})
+                </option>
+                <option value="SBLOCCATE_STAFF">
+                  Sbloccate da Staff ({zonaVarStats.staffUnlockedCount})
                 </option>
                 <option value="TUTTE">
                   Directory Completa ({data.clubsSummary.totalClubs})
@@ -620,6 +771,7 @@ export function AdminZonaVarSection() {
                 <option value="SELEZIONABILI">
                   Solo Selezionabili ({zonaVarStats.selectableCount})
                 </option>
+                <option value="LIBERA">Libere ({data.clubsSummary.freeClubsCount})</option>
                 <option value="BLOCCATA">Bloccate ({data.clubsSummary.blockedClubsCount})</option>
                 <option value="NASCOSTA">Nascoste ({data.clubsSummary.hiddenClubsCount})</option>
                 <option value="ASSEGNATA">Assegnate ({data.clubsSummary.assignedClubsCount})</option>
@@ -628,6 +780,21 @@ export function AdminZonaVarSection() {
                 </option>
               </select>
             </div>
+
+            {hiddenDirectorySearchCount > 0 && (
+              <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-sky-950">
+                <span>
+                  Trovati altri <strong>{hiddenDirectorySearchCount}</strong> club corrispondenti a &ldquo;{searchTerm.trim()}&rdquo; nella <strong>Directory Completa</strong> (non in criticità Zona VAR).
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCategoryFilter('TUTTE')}
+                  className="min-h-[34px] px-3 py-1 rounded-lg bg-[#0B1F4D] text-white font-bold hover:bg-[#102b6b] cursor-pointer shrink-0 self-start sm:self-auto"
+                >
+                  Mostra in tutta la Directory
+                </button>
+              </div>
+            )}
 
             {actionFeedback && (
               <div
@@ -648,51 +815,103 @@ export function AdminZonaVarSection() {
               </div>
             )}
 
-            {blockTargetClub && (
-              <div className="rounded-xl border border-amber-300 bg-amber-50/80 p-4 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-extrabold text-[#0B1F4D] uppercase tracking-wide">
-                      Conferma blocco squadra per utenti
-                    </p>
-                    <p className="text-xs text-amber-950">
-                      Stai bloccando <strong>{blockTargetClub.nome}</strong> ({blockTargetClub.serie || blockTargetClub.serieKey}). Non sarà più selezionabile nel Wizard né inclusa negli annunci.
-                    </p>
+            {(blockTargetClub || unlockTargetClub) && (
+              <div ref={actionBannerRef}>
+                {blockTargetClub && (
+                  <div className="rounded-xl border border-amber-300 bg-amber-50/80 p-4 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-extrabold text-[#0B1F4D] uppercase tracking-wide">
+                          Conferma blocco squadra per utenti
+                        </p>
+                        <p className="text-xs text-amber-950">
+                          Stai bloccando <strong>{blockTargetClub.nome}</strong> ({blockTargetClub.serie || blockTargetClub.serieKey}). Non sarà più selezionabile nel Wizard né inclusa negli annunci.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        maxLength={300}
+                        value={blockReason}
+                        onChange={(e) => setBlockReason(e.target.value)}
+                        placeholder="Motivo del blocco (es. Squadra già occupata / assegnata)"
+                        className="flex-1 min-h-[40px] px-3 py-1.5 rounded-lg border border-amber-300 bg-white text-xs text-slate-900"
+                      />
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={Boolean(actionBusyLockId)}
+                          onClick={handleConfirmBlockClub}
+                          className="min-h-[40px] px-4 py-1.5 rounded-lg bg-red-700 hover:bg-red-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          {actionBusyLockId ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <ShieldBan className="w-3.5 h-3.5" />
+                          )}
+                          <span>Conferma Blocco</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={Boolean(actionBusyLockId)}
+                          onClick={() => setBlockTargetClub(null)}
+                          className="min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                        >
+                          Annulla
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                </div>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="text"
-                    maxLength={300}
-                    value={blockReason}
-                    onChange={(e) => setBlockReason(e.target.value)}
-                    placeholder="Motivo del blocco (es. Squadra già occupata / assegnata)"
-                    className="flex-1 min-h-[40px] px-3 py-1.5 rounded-lg border border-amber-300 bg-white text-xs text-slate-900"
-                  />
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      disabled={Boolean(actionBusyLockId)}
-                      onClick={handleConfirmBlockClub}
-                      className="min-h-[40px] px-4 py-1.5 rounded-lg bg-red-700 hover:bg-red-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                    >
-                      {actionBusyLockId ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <ShieldBan className="w-3.5 h-3.5" />
-                      )}
-                      <span>Conferma Blocco</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={Boolean(actionBusyLockId)}
-                      onClick={() => setBlockTargetClub(null)}
-                      className="min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
-                    >
-                      Annulla
-                    </button>
+                )}
+
+                {unlockTargetClub && (
+                  <div className="rounded-xl border border-emerald-300 bg-emerald-50/90 p-4 space-y-3">
+                    <div className="space-y-1">
+                      <p className="text-xs font-extrabold text-[#0B1F4D] uppercase tracking-wide">
+                        Conferma sblocco &amp; attivazione selezionabilità
+                      </p>
+                      <p className="text-xs text-emerald-950 leading-relaxed">
+                        Stai rendendo selezionabile <strong>{unlockTargetClub.nome}</strong> ({unlockTargetClub.serie || unlockTargetClub.serieKey}) sul portale{' '}
+                        <span className="font-mono-tabular">candidature-ficup</span>. Diventerà subito <strong>LIBERA</strong> nel Wizard candidature, in Zona VAR pubblica e in <strong>Crea Inserzione</strong>, anche se in Zona VAR risulta{' '}
+                        <strong>{unlockTargetClub.availabilityStatus}</strong> ({unlockTargetClub.sportCategory ?? 'REGOLARE'}). Nessuna modifica verrà eseguita su <span className="font-mono-tabular">ficup-c9186</span>.
+                      </p>
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        maxLength={300}
+                        value={unlockReason}
+                        onChange={(e) => setUnlockReason(e.target.value)}
+                        placeholder="Motivo sblocco (es. Abbandono allenatore)"
+                        className="flex-1 min-h-[40px] px-3 py-1.5 rounded-lg border border-emerald-300 bg-white text-xs text-slate-900"
+                      />
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={Boolean(actionBusyLockId)}
+                          onClick={handleConfirmUnlockClub}
+                          className="min-h-[40px] px-4 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          {actionBusyLockId ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Unlock className="w-3.5 h-3.5" />
+                          )}
+                          <span>Conferma Sblocco</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={Boolean(actionBusyLockId)}
+                          onClick={() => setUnlockTargetClub(null)}
+                          className="min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                        >
+                          Annulla
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
             )}
 
@@ -722,6 +941,7 @@ export function AdminZonaVarSection() {
                       const sportCat = club.sportCategory ?? 'REGOLARE';
                       const sportBadge = SPORT_CATEGORY_BADGE_MAP[sportCat];
                       const isLibera = club.availabilityStatus === 'LIBERA';
+                      const isUnlocked = Boolean(club.isUnlockedByPortalStaff);
                       const isHiddenOrBlocked =
                         club.isHiddenInZonaVar ||
                         club.isBlockedInZonaVar ||
@@ -729,13 +949,12 @@ export function AdminZonaVarSection() {
                         club.availabilityStatus === 'BLOCCATA';
                       const lockId = resolveClubLockId(club);
                       const isBusy = actionBusyLockId === lockId;
-                      const isOfficialBlock =
-                        (club.isBlockedInZonaVar || club.availabilityStatus === 'BLOCCATA') &&
-                        !club.isBlockedByPortalStaff;
+                      const hasValidSerie = club.serieKey in SERIE_LABELS;
+                      const rowIsSelectable = isClubSelectable(club);
 
                       let eligibilityLabel = 'NON SELEZIONABILE';
                       let eligibilityStyle = 'bg-slate-100 border-slate-300 text-slate-600';
-                      if (sportCat === 'ALLARME_ROSSO' && isLibera && !isHiddenOrBlocked && club.isSelectable) {
+                      if (rowIsSelectable) {
                         eligibilityLabel = 'SELEZIONABILE';
                         eligibilityStyle = 'bg-emerald-50 border-emerald-300 text-emerald-800';
                       } else if (
@@ -790,6 +1009,13 @@ export function AdminZonaVarSection() {
                                 {eligibilityLabel}
                               </span>
 
+                              {isUnlocked && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-emerald-300 bg-emerald-100 text-emerald-900 text-[10px] font-bold">
+                                  <Unlock className="w-3 h-3" />
+                                  <span>SBLOCCATA STAFF</span>
+                                </span>
+                              )}
+
                               {!isLibera && (
                                 <span
                                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-bold ${badge.className}`}
@@ -809,6 +1035,11 @@ export function AdminZonaVarSection() {
                                 </span>
                               )}
                             </div>
+                            {isUnlocked && club.portalUnlockReason && (
+                              <p className="text-[11px] text-emerald-800 leading-snug max-w-xs">
+                                {club.portalUnlockReason}
+                              </p>
+                            )}
                             {club.exclusionReason && (
                               <p className="text-[11px] text-slate-500 leading-snug max-w-xs">
                                 {club.exclusionReason}
@@ -816,44 +1047,100 @@ export function AdminZonaVarSection() {
                             )}
                           </td>
                           <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                            {club.isBlockedByPortalStaff ? (
-                              <button
-                                type="button"
-                                disabled={isBusy || Boolean(actionBusyLockId)}
-                                onClick={() => handleUnblockClub(club)}
-                                className="min-h-[34px] px-2.5 py-1 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                              >
-                                {isBusy ? (
-                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                ) : (
-                                  <Unlock className="w-3.5 h-3.5" />
-                                )}
-                                <span>Sblocca</span>
-                              </button>
-                            ) : isOfficialBlock ? (
-                              <span className="text-[11px] text-slate-400 font-medium">
-                                Blocco FICUP
-                              </span>
-                            ) : club.availabilityStatus === 'NASCOSTA' ||
-                              club.availabilityStatus === 'ASSEGNATA' ? (
-                              <span className="text-[11px] text-slate-400 font-medium">
-                                Non disponibile
-                              </span>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled={isBusy || Boolean(actionBusyLockId)}
-                                onClick={() => {
-                                  setActionFeedback(null);
-                                  setBlockReason('Squadra già occupata / assegnata');
-                                  setBlockTargetClub(club);
-                                }}
-                                className="min-h-[34px] px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-800 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                              >
-                                <ShieldBan className="w-3.5 h-3.5" />
-                                <span>Blocca per utenti</span>
-                              </button>
-                            )}
+                            <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                              {isUnlocked ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy || Boolean(actionBusyLockId)}
+                                    onClick={() => handleRevokeUnlockClub(club)}
+                                    className="min-h-[34px] px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                  >
+                                    {isBusy ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                      <RotateCcw className="w-3.5 h-3.5" />
+                                    )}
+                                    <span>Revoca sblocco</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy || Boolean(actionBusyLockId)}
+                                    onClick={() => openBlockPrompt(club)}
+                                    className="min-h-[34px] px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-800 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                  >
+                                    <ShieldBan className="w-3.5 h-3.5" />
+                                    <span>Blocca per utenti</span>
+                                  </button>
+                                </>
+                              ) : rowIsSelectable ? (
+                                <button
+                                  type="button"
+                                  disabled={isBusy || Boolean(actionBusyLockId)}
+                                  onClick={() => openBlockPrompt(club)}
+                                  className="min-h-[34px] px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-800 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                >
+                                  <ShieldBan className="w-3.5 h-3.5" />
+                                  <span>Blocca per utenti</span>
+                                </button>
+                              ) : club.isBlockedByPortalStaff ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy || Boolean(actionBusyLockId)}
+                                    onClick={() => handleUnblockClub(club)}
+                                    className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                  >
+                                    {isBusy ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                      <RotateCcw className="w-3.5 h-3.5" />
+                                    )}
+                                    <span>{sportCat === 'ALLARME_ROSSO' ? 'Sblocca' : 'Rimuovi blocco'}</span>
+                                  </button>
+                                  {hasValidSerie && sportCat !== 'ALLARME_ROSSO' && (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy || Boolean(actionBusyLockId)}
+                                      onClick={() => openUnlockPrompt(club)}
+                                      className="min-h-[34px] px-2.5 py-1 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                    >
+                                      <Unlock className="w-3.5 h-3.5" />
+                                      <span>Rendi selezionabile</span>
+                                    </button>
+                                  )}
+                                </>
+                              ) : (
+                                <>
+                                  {hasValidSerie ? (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy || Boolean(actionBusyLockId)}
+                                      onClick={() => openUnlockPrompt(club)}
+                                      className="min-h-[34px] px-2.5 py-1 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                    >
+                                      <Unlock className="w-3.5 h-3.5" />
+                                      <span>Rendi selezionabile</span>
+                                    </button>
+                                  ) : (
+                                    <span className="text-[11px] text-slate-400 font-medium">
+                                      Serie mancante
+                                    </span>
+                                  )}
+                                  {isLibera && (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy || Boolean(actionBusyLockId)}
+                                      onClick={() => openBlockPrompt(club)}
+                                      className="min-h-[34px] px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-800 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                    >
+                                      <ShieldBan className="w-3.5 h-3.5" />
+                                      <span>Blocca per utenti</span>
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );

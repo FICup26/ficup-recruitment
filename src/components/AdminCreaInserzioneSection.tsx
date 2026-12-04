@@ -39,10 +39,10 @@ export function AdminCreaInserzioneSection() {
     setError(null);
     try {
       const res = await fetchAvailableTeams(forceRefresh);
-      // Strictly filter for ALLARME_ROSSO, LIBERA, and selectable
+      // Include ALLARME_ROSSO or Staff-unlocked teams with LIBERA availability
       const eligible = (res.teams ?? []).filter(
         (t) =>
-          (t.sportCategory ?? 'REGOLARE') === 'ALLARME_ROSSO' &&
+          ((t.sportCategory ?? 'REGOLARE') === 'ALLARME_ROSSO' || Boolean(t.isUnlockedByPortalStaff)) &&
           t.availabilityStatus === 'LIBERA'
       );
       setTeams(eligible);
@@ -195,7 +195,7 @@ ${portalUrl}
               <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-center space-y-2">
                 <p className="text-xs font-bold text-amber-900">Nessuna squadra disponibile</p>
                 <p className="text-[11px] text-amber-800">
-                  Al momento non ci sono squadre in Allarme Rosso libere per il subentro. L&apos;annuncio indicherà che non vi sono disponibilità.
+                  Al momento non ci sono squadre in Allarme Rosso o sbloccate dallo Staff libere per il subentro. L&apos;annuncio indicherà che non vi sono disponibilità.
                 </p>
               </div>
             ) : (
@@ -211,9 +211,16 @@ ${portalUrl}
                         {t.serie} {t.standingPos !== null ? `· #${t.standingPos}° pos (${t.standingPt ?? 0} pt)` : ''}
                       </p>
                     </div>
-                    <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[9px] uppercase shrink-0">
-                      Disponibile
-                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {t.isUnlockedByPortalStaff && (
+                        <span className="px-2 py-0.5 rounded bg-sky-100 text-sky-800 font-bold text-[9px] uppercase">
+                          Sblocco Staff
+                        </span>
+                      )}
+                      <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[9px] uppercase">
+                        Disponibile
+                      </span>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -225,7 +232,7 @@ ${portalUrl}
                 <span>Regole di Inclusione</span>
               </p>
               <p className="text-[11px] leading-relaxed text-sky-900">
-                L&apos;inserzione include esclusivamente i club in <strong>Allarme Rosso</strong> con stato amministrativo <strong>Libera</strong>. Le squadre in Attenzione, Sotto Osservazione, Regolari o Bloccate sono escluse per garantire la conformità al regolamento.
+                L&apos;inserzione include i club in <strong>Allarme Rosso</strong> con stato <strong>Libera</strong> e le squadre sbloccate manualmente dallo Staff in Zona VAR (es. per abbandono allenatore). Le altre squadre restano escluse.
               </p>
             </div>
           </div>

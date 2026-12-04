@@ -12,6 +12,7 @@ import {
 import {
   assertAllowedOfficialDocPath,
   buildClubMatchKeys,
+  normalizeCompactLookupKey,
   normalizeLookupKey,
   resolveCanonicalLockId,
   TeamConflictError,
@@ -208,8 +209,24 @@ export interface CommitPortalCandidaturaResult {
   accettazioneSyncedOnFirestore: boolean;
 }
 
+export interface PortalTeamOverrideRecord {
+  lockId: string;
+  clubId: string;
+  normalizedKey: string;
+  nomeSquadra: string;
+  motivo: string;
+  updatedAtMs: number;
+}
+
+export interface PortalZonaVarOverrides {
+  reservedUpdatedAtByKey: Map<string, number>;
+  blockedByKey: Map<string, PortalTeamOverrideRecord>;
+  unlockedByKey: Map<string, PortalTeamOverrideRecord>;
+}
+
 export interface PortalStateAdapter {
   readPortalReservationKeys: () => Promise<Set<string>>;
+  readPortalZonaVarOverrides?: () => Promise<PortalZonaVarOverrides>;
   isPortalRegistrationOpen: () => Promise<boolean>;
   commitCandidaturaWithTeamReservation: (params: {
     submission: ValidatedCandidaturaSubmission;
@@ -263,16 +280,36 @@ function formatServerStructuredNote(
   return `${headerBlock}\n${cleanUserNote.slice(0, maxUserChars)}`;
 }
 
-export async function readPortalReservationKeysFromFirestore(): Promise<Set<string>> {
+function toTimestampMs(value: unknown): number {
+  if (!value) return 0;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === 'string') {
+    const ms = Date.parse(value);
+    return Number.isFinite(ms) ? ms : 0;
+  }
+  if (typeof value === 'object') {
+    const ts = value as { toMillis?: () => number; toDate?: () => Date; _seconds?: number; seconds?: number };
+    if (typeof ts.toMillis === 'function') return ts.toMillis();
+    if (typeof ts.toDate === 'function') return ts.toDate().getTime();
+    if (typeof ts._seconds === 'number') return ts._seconds * 1000;
+    if (typeof ts.seconds === 'number') return ts.seconds * 1000;
+  }
+  return 0;
+}
+
+export async function readPortalZonaVarOverridesFromFirestore(): Promise<PortalZonaVarOverrides> {
   const portalDb = getFirestore(getPortalApp(), PORTAL_DATABASE_ID);
-  const [locksSnap, waAuthSnap, candSnap] = await withTimeout(
+  const [locksSnap, waAuthSnap, candSnap, portalBlocksSnap, portalUnlocksSnap] = await withTimeout(
     Promise.all([
       portalDb.collection('squadre_assegnate').get(),
       portalDb.collection('whatsapp_autorizzazioni').get(),
       portalDb.collection('candidature').get(),
+      portalDb.collection('squadre_bloccate_portale').get(),
+      portalDb.collection('squadre_sbloccate_portale').get(),
     ]),
     FIRESTORE_READ_TIMEOUT_MS,
-    'portal_reservation_keys'
+    'portal_zonavar_overrides'
   );
 
   const rejectedOrArchivedIds = new Set<string>();
@@ -283,7 +320,18 @@ export async function readPortalReservationKeysFromFirestore(): Promise<Set<stri
     }
   });
 
-  const reservedKeys = new Set<string>();
+  const reservedUpdatedAtByKey = new Map<string, number>();
+  const recordReservationKey = (rawVal: unknown, updatedAtMs: number) => {
+    if (typeof rawVal !== 'string' || !rawVal.trim()) return;
+    const k1 = normalizeLookupKey(rawVal);
+    const k2 = normalizeCompactLookupKey(rawVal);
+    if (k1) {
+      reservedUpdatedAtByKey.set(k1, Math.max(reservedUpdatedAtByKey.get(k1) ?? 0, updatedAtMs));
+    }
+    if (k2) {
+      reservedUpdatedAtByKey.set(k2, Math.max(reservedUpdatedAtByKey.get(k2) ?? 0, updatedAtMs));
+    }
+  };
 
   locksSnap.docs.forEach((d) => {
     const data = d.data();
@@ -296,12 +344,9 @@ export async function readPortalReservationKeysFromFirestore(): Promise<Set<stri
     if (candId && rejectedOrArchivedIds.has(candId)) {
       return;
     }
+    const lockMs = toTimestampMs(data.updatedAt ?? data.createdAt);
     const fields = [data.lockId, data.clubId, data.id, data.normalizedKey, data.nomeSquadra];
-    fields.forEach((val) => {
-      if (typeof val === 'string' && val.trim()) {
-        reservedKeys.add(normalizeLookupKey(val));
-      }
-    });
+    fields.forEach((val) => recordReservationKey(val, lockMs));
   });
 
   waAuthSnap.docs.forEach((d) => {
@@ -315,14 +360,62 @@ export async function readPortalReservationKeysFromFirestore(): Promise<Set<stri
     if (statoWa === 'REVOCATO') {
       return;
     }
-    const squadra =
-      typeof data.squadraAssegnataZonaVar === 'string' ? data.squadraAssegnataZonaVar.trim() : '';
-    if (squadra) {
-      reservedKeys.add(normalizeLookupKey(squadra));
-    }
+    const waMs = toTimestampMs(data.updatedAt ?? data.createdAt);
+    recordReservationKey(data.squadraAssegnataZonaVar, waMs);
   });
 
-  return reservedKeys;
+  const blockedByKey = new Map<string, PortalTeamOverrideRecord>();
+  portalBlocksSnap.docs.forEach((d) => {
+    const data = d.data();
+    if (data.bloccata === false) return;
+    const rec: PortalTeamOverrideRecord = {
+      lockId: typeof data.lockId === 'string' && data.lockId.trim() ? data.lockId.trim() : d.id,
+      clubId: typeof data.clubId === 'string' ? data.clubId.trim() : '',
+      normalizedKey: typeof data.normalizedKey === 'string' ? data.normalizedKey.trim() : '',
+      nomeSquadra: typeof data.nomeSquadra === 'string' ? data.nomeSquadra.trim() : '',
+      motivo: typeof data.motivo === 'string' ? data.motivo.trim() : '',
+      updatedAtMs: toTimestampMs(data.updatedAt ?? data.createdAt),
+    };
+    [rec.lockId, rec.clubId, rec.normalizedKey, rec.nomeSquadra].forEach((val) => {
+      if (!val) return;
+      const k1 = normalizeLookupKey(val);
+      const k2 = normalizeCompactLookupKey(val);
+      if (k1 && !blockedByKey.has(k1)) blockedByKey.set(k1, rec);
+      if (k2 && !blockedByKey.has(k2)) blockedByKey.set(k2, rec);
+    });
+  });
+
+  const unlockedByKey = new Map<string, PortalTeamOverrideRecord>();
+  portalUnlocksSnap.docs.forEach((d) => {
+    const data = d.data();
+    if (data.sbloccata === false) return;
+    const rec: PortalTeamOverrideRecord = {
+      lockId: typeof data.lockId === 'string' && data.lockId.trim() ? data.lockId.trim() : d.id,
+      clubId: typeof data.clubId === 'string' ? data.clubId.trim() : '',
+      normalizedKey: typeof data.normalizedKey === 'string' ? data.normalizedKey.trim() : '',
+      nomeSquadra: typeof data.nomeSquadra === 'string' ? data.nomeSquadra.trim() : '',
+      motivo: typeof data.motivo === 'string' ? data.motivo.trim() : '',
+      updatedAtMs: toTimestampMs(data.updatedAt ?? data.createdAt),
+    };
+    [rec.lockId, rec.clubId, rec.normalizedKey, rec.nomeSquadra].forEach((val) => {
+      if (!val) return;
+      const k1 = normalizeLookupKey(val);
+      const k2 = normalizeCompactLookupKey(val);
+      if (k1 && !unlockedByKey.has(k1)) unlockedByKey.set(k1, rec);
+      if (k2 && !unlockedByKey.has(k2)) unlockedByKey.set(k2, rec);
+    });
+  });
+
+  return {
+    reservedUpdatedAtByKey,
+    blockedByKey,
+    unlockedByKey,
+  };
+}
+
+export async function readPortalReservationKeysFromFirestore(): Promise<Set<string>> {
+  const overrides = await readPortalZonaVarOverridesFromFirestore();
+  return new Set(overrides.reservedUpdatedAtByKey.keys());
 }
 
 export async function isPortalRegistrationOpenInFirestore(): Promise<boolean> {
@@ -346,6 +439,8 @@ export async function commitPortalCandidaturaTransactionInFirestore(params: {
   const portalDb = getFirestore(getPortalApp(), PORTAL_DATABASE_ID);
   const lockId = resolveCanonicalLockId(params.verifiedClub);
   const lockRef = portalDb.collection('squadre_assegnate').doc(lockId);
+  const portalBlockRef = portalDb.collection('squadre_bloccate_portale').doc(lockId);
+  const portalUnlockRef = portalDb.collection('squadre_sbloccate_portale').doc(lockId);
   const candidatureRef = portalDb.collection('candidature').doc();
   const accettazioneRef = portalDb.collection('accettazioni_documenti').doc(candidatureRef.id);
   const codiceCandidatura = generateServerCandidaturaCode();
@@ -353,13 +448,39 @@ export async function commitPortalCandidaturaTransactionInFirestore(params: {
 
   await withTimeout(
     portalDb.runTransaction(async (tx) => {
-      const lockSnap = await tx.get(lockRef);
+      const [lockSnap, blockSnap, unlockSnap] = await Promise.all([
+        tx.get(lockRef),
+        tx.get(portalBlockRef),
+        tx.get(portalUnlockRef),
+      ]);
+
+      const unlockData = unlockSnap.exists ? (unlockSnap.data() ?? {}) : null;
+      const isUnlockActive = Boolean(unlockData && unlockData.sbloccata !== false);
+      const unlockUpdatedAtMs = unlockData
+        ? toTimestampMs(unlockData.updatedAt ?? unlockData.createdAt)
+        : 0;
+
+      if (blockSnap.exists) {
+        const blockData = blockSnap.data() ?? {};
+        const blockActive = blockData.bloccata !== false;
+        const blockUpdatedAtMs = toTimestampMs(blockData.updatedAt ?? blockData.createdAt);
+        if (blockActive && (!isUnlockActive || blockUpdatedAtMs >= unlockUpdatedAtMs)) {
+          throw new TeamConflictError(
+            typeof blockData.motivo === 'string' && blockData.motivo.trim()
+              ? blockData.motivo.trim()
+              : 'La squadra selezionata è stata bloccata dallo Staff del portale.',
+            'TEAM_NOT_AVAILABLE'
+          );
+        }
+      }
+
       if (lockSnap.exists) {
         const lockData = lockSnap.data() ?? {};
         const statoAssegnazione =
           typeof lockData.statoAssegnazione === 'string'
             ? lockData.statoAssegnazione.toUpperCase()
             : 'RISERVATA';
+        const lockUpdatedAtMs = toTimestampMs(lockData.updatedAt ?? lockData.createdAt);
 
         if (statoAssegnazione !== 'RILASCIATA') {
           const existingCandId =
@@ -376,7 +497,8 @@ export async function commitPortalCandidaturaTransactionInFirestore(params: {
               }
             }
           }
-          if (!existingLockReleased) {
+          const supersededByStaffUnlock = isUnlockActive && unlockUpdatedAtMs >= lockUpdatedAtMs;
+          if (!existingLockReleased && !supersededByStaffUnlock) {
             throw new TeamConflictError(
               'Questa squadra è stata appena prenotata da un altro candidato. Seleziona una squadra diversa dalla lista aggiornata.',
               'TEAM_ALREADY_ASSIGNED'
@@ -435,6 +557,10 @@ export async function commitPortalCandidaturaTransactionInFirestore(params: {
         createdAt: now,
         updatedAt: now,
       });
+
+      if (unlockSnap.exists) {
+        tx.delete(portalUnlockRef);
+      }
     }),
     FIRESTORE_READ_TIMEOUT_MS,
     `transaction:${lockId}`
@@ -499,6 +625,7 @@ export async function commitPortalFreeCandidaturaInFirestore(params: {
 
 export const defaultPortalStateAdapter: PortalStateAdapter = {
   readPortalReservationKeys: readPortalReservationKeysFromFirestore,
+  readPortalZonaVarOverrides: readPortalZonaVarOverridesFromFirestore,
   isPortalRegistrationOpen: isPortalRegistrationOpenInFirestore,
   commitCandidaturaWithTeamReservation: commitPortalCandidaturaTransactionInFirestore,
   commitPortalFreeCandidatura: commitPortalFreeCandidaturaInFirestore,

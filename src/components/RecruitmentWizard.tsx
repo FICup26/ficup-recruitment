@@ -579,12 +579,27 @@ export function RecruitmentWizard({
     loadAvailableTeams(false);
   }, [loadAvailableTeams]);
 
-  const hasAvailableRedTeams = useMemo(() => {
-    if (!availableTeamsData) return true;
-    return availableTeamsData.teams.some(
-      (t) => (t.sportCategory ?? 'REGOLARE') === 'ALLARME_ROSSO' && t.availabilityStatus === 'LIBERA'
+  const selectableAvailableTeams = useMemo(() => {
+    if (!availableTeamsData) return [];
+    return availableTeamsData.teams.filter(
+      (t) =>
+        t.availabilityStatus === 'LIBERA' &&
+        ((t.sportCategory ?? 'REGOLARE') === 'ALLARME_ROSSO' || Boolean(t.isUnlockedByPortalStaff))
     );
   }, [availableTeamsData]);
+
+  const selectableBySerie = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const team of selectableAvailableTeams) {
+      counts[team.serieKey] = (counts[team.serieKey] ?? 0) + 1;
+    }
+    return counts;
+  }, [selectableAvailableTeams]);
+
+  const hasAvailableRedTeams = useMemo(() => {
+    if (!availableTeamsData) return true;
+    return selectableAvailableTeams.length > 0;
+  }, [availableTeamsData, selectableAvailableTeams]);
 
   useEffect(() => {
     if (tipoCandidatura === 'SUBENTRO' && availableTeamsData && !hasAvailableRedTeams) {
@@ -634,9 +649,8 @@ export function RecruitmentWizard({
   }, [emailFantaleghe]);
 
   const filteredAvailableTeams = useMemo(() => {
-    const list = availableTeamsData?.teams ?? [];
     const q = teamSearch.trim().toLowerCase();
-    return list.filter((team) => {
+    return selectableAvailableTeams.filter((team) => {
       if (teamSerieFilter !== 'TUTTE' && team.serieKey !== teamSerieFilter) {
         return false;
       }
@@ -649,7 +663,7 @@ export function RecruitmentWizard({
         team.serie.toLowerCase().includes(q)
       );
     });
-  }, [availableTeamsData, teamSearch, teamSerieFilter]);
+  }, [selectableAvailableTeams, teamSearch, teamSerieFilter]);
 
   const progressPercent = Math.round((step / STEP_META.length) * 100);
   const isSubmitted = submittedRecord !== null;
@@ -1324,7 +1338,9 @@ export function RecruitmentWizard({
                             }`}
                           >
                             {availableTeamsData
-                              ? `${availableTeamsData.totalFreeTeams} Allarme Rosso`
+                              ? `${selectableAvailableTeams.length} ${
+                                  selectableAvailableTeams.length === 1 ? 'disponibile' : 'disponibili'
+                                }`
                               : 'Zona VAR'}
                           </span>
                         </div>
@@ -1338,8 +1354,8 @@ export function RecruitmentWizard({
                           }`}
                         >
                           {hasAvailableRedTeams
-                            ? 'Scegli subito una delle squadre in Allarme Rosso libere verificate in Zona VAR.'
-                            : 'Nessuna squadra in Allarme Rosso disponibile al momento per il subentro.'}
+                            ? 'Scegli subito una delle squadre libere in Allarme Rosso o sbloccate dallo Staff in Zona VAR.'
+                            : 'Nessuna squadra disponibile al momento per il subentro.'}
                         </p>
                       </button>
 
@@ -1410,7 +1426,7 @@ export function RecruitmentWizard({
                               +50 Fanta Crediti Omaggio sul Budget di Mercato
                             </p>
                             <p className="text-xs text-slate-600 leading-relaxed">
-                              Scegliendo questo club libero in Allarme Rosso, riceverai subito 50 crediti extra per rinforzare la rosa e puntare direttamente al titolo FICUP!
+                              Scegliendo un club libero disponibile per il subentro, riceverai subito 50 crediti extra per rinforzare la rosa e puntare direttamente al titolo FICUP!
                             </p>
                           </div>
                         </div>
@@ -1452,11 +1468,11 @@ export function RecruitmentWizard({
                               className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-medium text-[#0B1F4D] focus:outline-none focus:ring-2 focus:ring-[#0B1F4D]/25"
                             >
                               <option value="TUTTE">
-                                Tutte le serie ({availableTeamsData.totalFreeTeams} libere)
+                                Tutte le serie ({selectableAvailableTeams.length} libere)
                               </option>
                               {(Object.keys(SERIE_LABELS) as AllowedSerieKey[]).map((key) => (
                                 <option key={key} value={key}>
-                                  {SERIE_LABELS[key]} ({availableTeamsData.bySerie[key] ?? 0})
+                                  {SERIE_LABELS[key]} ({selectableBySerie[key] ?? 0})
                                 </option>
                               ))}
                             </select>
@@ -1489,7 +1505,7 @@ export function RecruitmentWizard({
                           </div>
                         )}
 
-                        {!teamsLoading && !teamsError && availableTeamsData && availableTeamsData.totalFreeTeams === 0 && (
+                        {!teamsLoading && !teamsError && availableTeamsData && selectableAvailableTeams.length === 0 && (
                           <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-center space-y-2">
                             <p className="text-sm font-bold text-[#0B1F4D]">
                               Nessuna squadra libera disponibile al momento
@@ -1500,7 +1516,7 @@ export function RecruitmentWizard({
                           </div>
                         )}
 
-                        {!teamsError && availableTeamsData && availableTeamsData.totalFreeTeams > 0 && (
+                        {!teamsError && availableTeamsData && selectableAvailableTeams.length > 0 && (
                           <>
                             {filteredAvailableTeams.length === 0 ? (
                               <div className="rounded-xl border border-slate-200 bg-white p-5 text-center text-xs sm:text-sm text-slate-600">
@@ -1539,8 +1555,13 @@ export function RecruitmentWizard({
                                             ? ` · #${team.standingPos} (${team.standingPt ?? 0} pt)`
                                             : ''}
                                         </p>
-                                        {sportCat !== 'REGOLARE' && (
+                                        {(sportCat !== 'REGOLARE' || team.isUnlockedByPortalStaff) && (
                                           <div className="pt-0.5 flex flex-wrap gap-1">
+                                            {team.isUnlockedByPortalStaff && (
+                                              <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                                                Sbloccata Staff
+                                              </span>
+                                            )}
                                             {sportCat === 'ALLARME_ROSSO' && (
                                               <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-red-100 text-red-800">
                                                 Allarme Rosso
