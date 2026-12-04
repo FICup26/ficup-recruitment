@@ -12,12 +12,14 @@ import { WaitingRoom } from './components/WaitingRoom';
 import {
   initOptionalAnalytics,
   isFirebaseConfigured,
+  trackAnalyticsPageView,
   verifyFirebaseServices,
   type FirebaseEnvironmentDiagnostics,
 } from './lib/firebase';
 import {
   DEFAULT_PUBLIC_CONFIG,
   getPublicConfig,
+  logPortalVisit,
   type ConfigurazionePublica,
 } from './lib/firestore';
 import {
@@ -53,7 +55,14 @@ function FicupPortal() {
 
   useEffect(() => {
     const onHashChange = () => {
-      setActiveView(resolveInitialView());
+      const next = resolveInitialView();
+      setActiveView((prev) => {
+        if (prev !== next) {
+          logPortalVisit({ vista: next, evento: 'VIEW_CHANGE' }).catch(() => null);
+          trackAnalyticsPageView(next);
+        }
+        return next;
+      });
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
@@ -61,6 +70,9 @@ function FicupPortal() {
 
   useEffect(() => {
     initOptionalAnalytics().catch(() => null);
+    const initialView = resolveInitialView();
+    logPortalVisit({ vista: initialView, evento: 'PAGE_OPEN' }).catch(() => null);
+    trackAnalyticsPageView(initialView);
 
     let cancelled = false;
 
@@ -98,6 +110,10 @@ function FicupPortal() {
   }, []);
 
   const handleNavigate = (view: AppView, sectionId?: string) => {
+    if (view !== activeView) {
+      logPortalVisit({ vista: view, evento: 'VIEW_CHANGE' }).catch(() => null);
+      trackAnalyticsPageView(view);
+    }
     setActiveView(view);
     if (typeof window !== 'undefined') {
       if (view === 'admin') {

@@ -664,6 +664,74 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "VisitaPortale": {
+      "title": "VisitaPortale",
+      "description": "Log anonimo delle visite pubbliche al portale (apertura iniziale e cambi sezione, senza IP né dati personali).",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "description": "Identificativo anonimo della sessione browser/PWA.",
+          "minLength": 8,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "vista": {
+          "type": "string",
+          "description": "Sezione visualizzata del portale.",
+          "enum": ["home", "wizard", "waiting-room", "admin"]
+        },
+        "evento": {
+          "type": "string",
+          "description": "Tipo di evento visita (apertura pagina o navigazione interna).",
+          "enum": ["PAGE_OPEN", "VIEW_CHANGE"]
+        },
+        "dispositivo": {
+          "type": "string",
+          "description": "Categoria del dispositivo rilevata.",
+          "enum": ["ANDROID", "IOS", "DESKTOP", "ALTRO"]
+        },
+        "modalitaApp": {
+          "type": "string",
+          "description": "Modalita di fruizione (browser web o app PWA standalone).",
+          "enum": ["WEB", "PWA_STANDALONE"]
+        },
+        "origine": {
+          "type": "string",
+          "description": "Dominio di provenienza o 'diretto' senza query né dati sensibili.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "lingua": {
+          "type": "string",
+          "description": "Lingua del browser (es. it-IT).",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "schermo": {
+          "type": "string",
+          "description": "Risoluzione viewport indicativa (es. 390x844).",
+          "minLength": 2,
+          "maxLength": 24
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp server della visita."
+        }
+      },
+      "required": [
+        "sessionId",
+        "vista",
+        "evento",
+        "dispositivo",
+        "modalitaApp",
+        "origine",
+        "lingua",
+        "schermo",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -732,6 +800,12 @@
         "$ref": "#/entities/SquadraSbloccataPortale"
       },
       "description": "Sblocchi manuali lato portale gestiti dallo staff per rendere selezionabili club Zona VAR (es. abbandono allenatore)."
+    },
+    "/visite_portale/{visitaId}": {
+      "schema": {
+        "$ref": "#/entities/VisitaPortale"
+      },
+      "description": "Log anonimi delle visite al portale: creazione pubblica validata senza PII, lettura riservata esclusivamente allo staff."
     }
   }
 }

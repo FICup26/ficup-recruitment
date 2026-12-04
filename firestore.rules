@@ -610,6 +610,49 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidVisitaPortaleCreate(data) {
+      return data.keys().hasAll([
+          'sessionId',
+          'vista',
+          'evento',
+          'dispositivo',
+          'modalitaApp',
+          'origine',
+          'lingua',
+          'schermo',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'sessionId',
+          'vista',
+          'evento',
+          'dispositivo',
+          'modalitaApp',
+          'origine',
+          'lingua',
+          'schermo',
+          'createdAt'
+        ]) &&
+        data.sessionId is string &&
+        data.sessionId.size() >= 8 &&
+        data.sessionId.size() <= 64 &&
+        data.sessionId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.vista in ['home', 'wizard', 'waiting-room', 'admin'] &&
+        data.evento in ['PAGE_OPEN', 'VIEW_CHANGE'] &&
+        data.dispositivo in ['ANDROID', 'IOS', 'DESKTOP', 'ALTRO'] &&
+        data.modalitaApp in ['WEB', 'PWA_STANDALONE'] &&
+        data.origine is string &&
+        data.origine.size() >= 1 &&
+        data.origine.size() <= 160 &&
+        data.lingua is string &&
+        data.lingua.size() >= 1 &&
+        data.lingua.size() <= 16 &&
+        data.schermo is string &&
+        data.schermo.size() >= 2 &&
+        data.schermo.size() <= 24 &&
+        data.createdAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Rules
     // -------------------------------------------------------------------------
@@ -910,6 +953,19 @@ service cloud.firestore {
         incoming().updatedAt == request.time;
 
       allow delete: if isAdmin() && isValidId(lockId);
+    }
+
+    // Log anonimi delle visite al portale: creazione pubblica validata (zero dati personali)
+    // anche per visitatori che aprono solo la Home senza inviare candidature;
+    // lettura riservata esclusivamente agli amministratori, record append-only.
+    match /visite_portale/{visitaId} {
+      allow get, list: if isAdmin();
+
+      allow create: if isValidId(visitaId) &&
+        isValidVisitaPortaleCreate(incoming()) &&
+        incoming().createdAt == request.time;
+
+      allow update, delete: if false;
     }
   }
 }

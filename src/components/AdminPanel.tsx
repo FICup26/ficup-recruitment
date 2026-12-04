@@ -6,6 +6,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Eye,
   FileText,
   Loader2,
   LogOut,
@@ -60,6 +61,7 @@ import {
 import { parseFirestoreUiError } from '../lib/notifications';
 import { AdminCreaInserzioneSection } from './AdminCreaInserzioneSection';
 import { AdminDocumentiSection } from './AdminDocumentiSection';
+import { AdminVisiteSection } from './AdminVisiteSection';
 import { AdminWhatsappSection } from './AdminWhatsappSection';
 import { AdminZonaVarSection } from './AdminZonaVarSection';
 import { CandidaturaDetailModal, simplifiedStatusBadgeStyle } from './CandidaturaDetailModal';
@@ -78,6 +80,7 @@ type AdminTab =
   | 'zonavar'
   | 'crea-inserzione'
   | 'whatsapp'
+  | 'visite'
   | 'configurazione'
   | 'amministratori'
   | 'diagnostica';
@@ -925,6 +928,18 @@ export function AdminPanel({ publicConfig, onConfigSaved }: AdminPanelProps) {
           >
             <MessageCircle className="w-3.5 h-3.5" />
             <span>Accessi WhatsApp ({metrics.autorizzatiWa})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('visite')}
+            className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              activeTab === 'visite'
+                ? 'bg-[#0B1F4D] text-white'
+                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <Eye className="w-3.5 h-3.5 text-[#C69214]" />
+            <span>Log Visite</span>
           </button>
           <button
             type="button"
@@ -1874,6 +1889,9 @@ export function AdminPanel({ publicConfig, onConfigSaved }: AdminPanelProps) {
             )}
           </div>
         )}
+
+        {/* TAB: LOG VISITE */}
+        {activeTab === 'visite' && <AdminVisiteSection />}
 
         {/* TAB 4: DIAGNOSTICA FIREBASE */}
         {activeTab === 'diagnostica' && (

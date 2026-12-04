@@ -1,5 +1,10 @@
 import { getApp, getApps, initializeApp, type FirebaseApp, type FirebaseOptions } from 'firebase/app';
-import { getAnalytics, isSupported as isAnalyticsSupported, type Analytics } from 'firebase/analytics';
+import {
+  getAnalytics,
+  isSupported as isAnalyticsSupported,
+  logEvent,
+  type Analytics,
+} from 'firebase/analytics';
 import { initializeAppCheck, ReCaptchaV3Provider, type AppCheck } from 'firebase/app-check';
 import { getAuth, GoogleAuthProvider, type Auth } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore, initializeFirestore, type Firestore } from 'firebase/firestore';
@@ -137,6 +142,19 @@ export function initOptionalAnalytics(): Promise<Analytics | null> {
       .catch(() => null);
   }
   return analyticsPromise;
+}
+
+export function trackAnalyticsPageView(vista: string): void {
+  initOptionalAnalytics()
+    .then((analytics) => {
+      if (!analytics) return;
+      logEvent(analytics, 'page_view', {
+        page_title: `FICUP - ${vista}`,
+        page_location: typeof window !== 'undefined' ? window.location.href : undefined,
+        page_path: `/${vista}`,
+      });
+    })
+    .catch(() => null);
 }
 
 /**

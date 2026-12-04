@@ -6,6 +6,7 @@ import {
   getDoc,
   getDocFromServer,
   getDocs,
+  limit,
   onSnapshot,
   orderBy,
   query,
@@ -2457,3 +2458,232 @@ export async function revokeUnlockTeamInPortalZonaVar(lockId: string): Promise<v
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+// =============================================================================
+// 7. LOG VISITE PORTALE (/visite_portale)
+// =============================================================================
+
+export type VisitaVista = 'home' | 'wizard' | 'waiting-room' | 'admin';
+export type VisitaEvento = 'PAGE_OPEN' | 'VIEW_CHANGE';
+export type VisitaDispositivo = 'ANDROID' | 'IOS' | 'DESKTOP' | 'ALTRO';
+export type VisitaModalitaApp = 'WEB' | 'PWA_STANDALONE';
+
+export interface VisitaPortaleRecord {
+  id: string;
+  sessionId: string;
+  vista: VisitaVista;
+  evento: VisitaEvento;
+  dispositivo: VisitaDispositivo;
+  modalitaApp: VisitaModalitaApp;
+  origine: string;
+  lingua: string;
+  schermo: string;
+  createdAt: Date | null;
+}
+
+let inMemoryVisitSessionId: string | null = null;
+let lastVisitGuard: { key: string; atMs: number } | null = null;
+
+function generateSafeRandomId(prefix: string): string {
+  const bytes = new Uint8Array(8);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${prefix}_${hex}`;
+}
+
+export function getOrCreateAnonymousVisitSessionId(): string {
+  const storageKey = 'ficup_visit_session_id';
+  if (typeof window !== 'undefined') {
+    try {
+      const existing = window.sessionStorage.getItem(storageKey);
+      if (existing && /^[a-zA-Z0-9_-]{8,64}$/.test(existing)) {
+        return existing;
+      }
+      const created = generateSafeRandomId('sess').slice(0, 48);
+      window.sessionStorage.setItem(storageKey, created);
+      return created;
+    } catch {
+      // sessionStorage unavailable
+    }
+  }
+  if (!inMemoryVisitSessionId) {
+    inMemoryVisitSessionId = generateSafeRandomId('sess').slice(0, 48);
+  }
+  return inMemoryVisitSessionId;
+}
+
+function detectVisitContext(): {
+  dispositivo: VisitaDispositivo;
+  modalitaApp: VisitaModalitaApp;
+  origine: string;
+  lingua: string;
+  schermo: string;
+} {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') {
+    return {
+      dispositivo: 'ALTRO',
+      modalitaApp: 'WEB',
+      origine: 'diretto',
+      lingua: 'it-IT',
+      schermo: 'nd',
+    };
+  }
+
+  const ua = navigator.userAgent || '';
+  let dispositivo: VisitaDispositivo = 'ALTRO';
+  if (/android/i.test(ua)) {
+    dispositivo = 'ANDROID';
+  } else if (/iphone|ipad|ipod/i.test(ua)) {
+    dispositivo = 'IOS';
+  } else if (/windows|macintosh|linux|cros/i.test(ua)) {
+    dispositivo = 'DESKTOP';
+  }
+
+  const isStandalone =
+    (typeof window.matchMedia === 'function' &&
+      window.matchMedia('(display-mode: standalone)').matches) ||
+    (navigator as { standalone?: boolean }).standalone === true;
+
+  let origine = 'diretto';
+  try {
+    const rawRef = (document.referrer || '').trim();
+    if (rawRef) {
+      const refUrl = new URL(rawRef);
+      if (refUrl.hostname && refUrl.hostname === window.location.hostname) {
+        origine = 'interno';
+      } else if (refUrl.hostname) {
+        origine = refUrl.hostname.toLowerCase().slice(0, 160);
+      }
+    }
+  } catch {
+    origine = 'diretto';
+  }
+
+  const lingua = (navigator.language || 'it-IT').trim().slice(0, 16) || 'it-IT';
+  const w = Math.round(window.innerWidth || 0);
+  const h = Math.round(window.innerHeight || 0);
+  const schermo = w > 0 && h > 0 ? `${w}x${h}`.slice(0, 24) : 'nd';
+
+  return {
+    dispositivo,
+    modalitaApp: isStandalone ? 'PWA_STANDALONE' : 'WEB',
+    origine,
+    lingua,
+    schermo,
+  };
+}
+
+export async function logPortalVisit(params: {
+  vista: VisitaVista;
+  evento: VisitaEvento;
+}): Promise<void> {
+  if (!db) {
+    return;
+  }
+
+  const now = Date.now();
+  const guardKey = `${params.evento}:${params.vista}`;
+  if (lastVisitGuard && lastVisitGuard.key === guardKey && now - lastVisitGuard.atMs < 4000) {
+    return;
+  }
+  lastVisitGuard = { key: guardKey, atMs: now };
+
+  const sessionId = getOrCreateAnonymousVisitSessionId();
+  const ctx = detectVisitContext();
+  const visitaId = `vis_${now}_${generateSafeRandomId('r').slice(2, 12)}`
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 120);
+
+  try {
+    await setDoc(doc(db, 'visite_portale', visitaId), {
+      sessionId,
+      vista: params.vista,
+      evento: params.evento,
+      dispositivo: ctx.dispositivo,
+      modalitaApp: ctx.modalitaApp,
+      origine: ctx.origine,
+      lingua: ctx.lingua,
+      schermo: ctx.schermo,
+      createdAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-blocking for public visitors (e.g. offline, ad-blocker, or rules not yet published)
+  }
+}
+
+function mapVisitaDoc(id: string, data: Record<string, unknown>): VisitaPortaleRecord {
+  const rawVista = String(data.vista ?? 'home');
+  const vista: VisitaVista =
+    rawVista === 'home' ||
+    rawVista === 'wizard' ||
+    rawVista === 'waiting-room' ||
+    rawVista === 'admin'
+      ? rawVista
+      : 'home';
+
+  const rawEvento = String(data.evento ?? 'PAGE_OPEN');
+  const evento: VisitaEvento = rawEvento === 'VIEW_CHANGE' ? 'VIEW_CHANGE' : 'PAGE_OPEN';
+
+  const rawDisp = String(data.dispositivo ?? 'ALTRO');
+  const dispositivo: VisitaDispositivo =
+    rawDisp === 'ANDROID' || rawDisp === 'IOS' || rawDisp === 'DESKTOP' || rawDisp === 'ALTRO'
+      ? rawDisp
+      : 'ALTRO';
+
+  const rawModalita = String(data.modalitaApp ?? 'WEB');
+  const modalitaApp: VisitaModalitaApp =
+    rawModalita === 'PWA_STANDALONE' ? 'PWA_STANDALONE' : 'WEB';
+
+  return {
+    id,
+    sessionId: String(data.sessionId ?? ''),
+    vista,
+    evento,
+    dispositivo,
+    modalitaApp,
+    origine: String(data.origine ?? 'diretto'),
+    lingua: String(data.lingua ?? 'it-IT'),
+    schermo: String(data.schermo ?? 'nd'),
+    createdAt: toDateOrNull(data.createdAt),
+  };
+}
+
+export function subscribeVisitePortale(
+  onData: (items: VisitaPortaleRecord[]) => void,
+  onError: (err: Error) => void,
+  maxResults = 400
+): Unsubscribe {
+  const firestore = requireDb();
+  const path = 'visite_portale';
+  const q = query(collection(firestore, path), orderBy('createdAt', 'desc'), limit(maxResults));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => mapVisitaDoc(d.id, d.data()));
+      onData(items);
+    },
+    (error) => {
+      if (isPermissionDeniedError(error)) {
+        onError(
+          new Error(
+            "Permessi Firestore insufficienti per leggere i log visite su 'visite_portale'. Verifica che le regole aggiornate in firestore.rules siano pubblicate sul progetto candidature-ficup."
+          )
+        );
+        return;
+      }
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
