@@ -677,6 +677,17 @@
           "maxLength": 64,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "visitorId": {
+          "type": "string",
+          "description": "Identificativo anonimo persistente sul dispositivo per riconoscere i visitatori di ritorno (zero IP/PII).",
+          "minLength": 8,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isReturning": {
+          "type": "boolean",
+          "description": "Indica se il dispositivo aveva gia visitato il portale in una sessione precedente."
+        },
         "vista": {
           "type": "string",
           "description": "Sezione visualizzata del portale.",
@@ -723,6 +734,8 @@
       },
       "required": [
         "sessionId",
+        "visitorId",
+        "isReturning",
         "vista",
         "evento",
         "dispositivo",

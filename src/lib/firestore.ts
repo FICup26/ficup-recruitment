@@ -2471,6 +2471,8 @@ export type VisitaModalitaApp = 'WEB' | 'PWA_STANDALONE';
 export interface VisitaPortaleRecord {
   id: string;
   sessionId: string;
+  visitorId: string;
+  isReturning: boolean;
   vista: VisitaVista;
   evento: VisitaEvento;
   dispositivo: VisitaDispositivo;
@@ -2482,6 +2484,7 @@ export interface VisitaPortaleRecord {
 }
 
 let inMemoryVisitSessionId: string | null = null;
+let inMemoryVisitorId: string | null = null;
 let lastVisitGuard: { key: string; atMs: number } | null = null;
 
 function generateSafeRandomId(prefix: string): string {
@@ -2516,6 +2519,34 @@ export function getOrCreateAnonymousVisitSessionId(): string {
     inMemoryVisitSessionId = generateSafeRandomId('sess').slice(0, 48);
   }
   return inMemoryVisitSessionId;
+}
+
+export function getOrCreateAnonymousVisitorContext(sessionId: string): {
+  visitorId: string;
+  isReturning: boolean;
+} {
+  const visitorKey = 'ficup_anon_visitor_id';
+  const firstSessionKey = 'ficup_anon_first_session_id';
+  if (typeof window !== 'undefined') {
+    try {
+      const existing = window.localStorage.getItem(visitorKey);
+      if (existing && /^[a-zA-Z0-9_-]{8,64}$/.test(existing)) {
+        const firstSession = window.localStorage.getItem(firstSessionKey);
+        const isReturning = !firstSession || firstSession !== sessionId;
+        return { visitorId: existing, isReturning };
+      }
+      const created = generateSafeRandomId('dev').slice(0, 48);
+      window.localStorage.setItem(visitorKey, created);
+      window.localStorage.setItem(firstSessionKey, sessionId);
+      return { visitorId: created, isReturning: false };
+    } catch {
+      // localStorage unavailable
+    }
+  }
+  if (!inMemoryVisitorId) {
+    inMemoryVisitorId = sessionId;
+  }
+  return { visitorId: inMemoryVisitorId, isReturning: false };
 }
 
 function detectVisitContext(): {
@@ -2595,6 +2626,7 @@ export async function logPortalVisit(params: {
   lastVisitGuard = { key: guardKey, atMs: now };
 
   const sessionId = getOrCreateAnonymousVisitSessionId();
+  const { visitorId, isReturning } = getOrCreateAnonymousVisitorContext(sessionId);
   const ctx = detectVisitContext();
   const visitaId = `vis_${now}_${generateSafeRandomId('r').slice(2, 12)}`
     .replace(/[^a-zA-Z0-9_-]/g, '_')
@@ -2603,6 +2635,8 @@ export async function logPortalVisit(params: {
   try {
     await setDoc(doc(db, 'visite_portale', visitaId), {
       sessionId,
+      visitorId,
+      isReturning,
       vista: params.vista,
       evento: params.evento,
       dispositivo: ctx.dispositivo,
@@ -2640,9 +2674,12 @@ function mapVisitaDoc(id: string, data: Record<string, unknown>): VisitaPortaleR
   const modalitaApp: VisitaModalitaApp =
     rawModalita === 'PWA_STANDALONE' ? 'PWA_STANDALONE' : 'WEB';
 
+  const sessionId = String(data.sessionId ?? '');
   return {
     id,
-    sessionId: String(data.sessionId ?? ''),
+    sessionId,
+    visitorId: String(data.visitorId ?? sessionId),
+    isReturning: data.isReturning === true,
     vista,
     evento,
     dispositivo,

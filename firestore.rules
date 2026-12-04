@@ -613,6 +613,8 @@ service cloud.firestore {
     function isValidVisitaPortaleCreate(data) {
       return data.keys().hasAll([
           'sessionId',
+          'visitorId',
+          'isReturning',
           'vista',
           'evento',
           'dispositivo',
@@ -624,6 +626,8 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'sessionId',
+          'visitorId',
+          'isReturning',
           'vista',
           'evento',
           'dispositivo',
@@ -637,6 +641,11 @@ service cloud.firestore {
         data.sessionId.size() >= 8 &&
         data.sessionId.size() <= 64 &&
         data.sessionId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.visitorId is string &&
+        data.visitorId.size() >= 8 &&
+        data.visitorId.size() <= 64 &&
+        data.visitorId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.isReturning is bool &&
         data.vista in ['home', 'wizard', 'waiting-room', 'admin'] &&
         data.evento in ['PAGE_OPEN', 'VIEW_CHANGE'] &&
         data.dispositivo in ['ANDROID', 'IOS', 'DESKTOP', 'ALTRO'] &&

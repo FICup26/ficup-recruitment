@@ -108,6 +108,8 @@ export function AdminVisiteSection() {
     const todayMs = startOfToday.getTime();
 
     const allSessions = new Set<string>();
+    const allVisitors = new Set<string>();
+    const returningVisitors = new Set<string>();
     const todaySessions = new Set<string>();
     const viewsBySession = new Map<string, Set<VisitaVista>>();
     const deviceBySession = new Map<string, VisitaDispositivo>();
@@ -117,6 +119,13 @@ export function AdminVisiteSection() {
     let pwaEvents = 0;
 
     for (const v of scopedVisits) {
+      const vKey = v.visitorId || v.sessionId;
+      if (vKey) {
+        allVisitors.add(vKey);
+        if (v.isReturning) {
+          returningVisitors.add(vKey);
+        }
+      }
       if (v.sessionId) {
         allSessions.add(v.sessionId);
         const set = viewsBySession.get(v.sessionId) ?? new Set<VisitaVista>();
@@ -165,6 +174,8 @@ export function AdminVisiteSection() {
     return {
       totalEvents: scopedVisits.length,
       uniqueSessions: allSessions.size,
+      uniqueVisitors: allVisitors.size,
+      returningVisitors: returningVisitors.size,
       todayEvents,
       todaySessions: todaySessions.size,
       onlyHomeSessions,
@@ -186,6 +197,7 @@ export function AdminVisiteSection() {
       return (
         v.origine.toLowerCase().includes(q) ||
         v.sessionId.toLowerCase().includes(q) ||
+        v.visitorId.toLowerCase().includes(q) ||
         vistaLabel(v.vista).toLowerCase().includes(q)
       );
     });
@@ -242,13 +254,13 @@ export function AdminVisiteSection() {
         <div className="bg-white border border-slate-200 rounded-2xl p-4">
           <p className="text-xs font-medium text-slate-500 flex items-center gap-1.5">
             <Users className="w-3.5 h-3.5 text-[#0B1F4D]" />
-            <span>Visitatori unici (sessioni)</span>
+            <span>Persone / dispositivi unici</span>
           </p>
           <p className="mt-1 text-2xl font-extrabold text-[#0B1F4D] font-mono-tabular">
-            {stats.uniqueSessions}
+            {stats.uniqueVisitors}
           </p>
           <p className="mt-0.5 text-[11px] text-slate-500 font-mono-tabular">
-            {stats.totalEvents} visualizzazioni (ultime 400)
+            {stats.returningVisitors} di ritorno · {stats.uniqueSessions} sessioni
           </p>
         </div>
 
@@ -406,7 +418,7 @@ export function AdminVisiteSection() {
                   <th className="py-3 px-4 font-bold">Tipo</th>
                   <th className="py-3 px-4 font-bold">Dispositivo</th>
                   <th className="py-3 px-4 font-bold">Provenienza</th>
-                  <th className="py-3 px-4 font-bold">Sessione Anonima</th>
+                  <th className="py-3 px-4 font-bold">Visitatore Anonimo</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -437,8 +449,21 @@ export function AdminVisiteSection() {
                     <td className="py-2.5 px-4 text-xs text-slate-600 max-w-[180px] truncate">
                       {v.origine}
                     </td>
-                    <td className="py-2.5 px-4 font-mono-tabular text-[11px] text-slate-500 whitespace-nowrap">
-                      {v.sessionId.slice(0, 14)}…
+                    <td className="py-2.5 px-4 whitespace-nowrap">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            v.isReturning
+                              ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                              : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                          }`}
+                        >
+                          {v.isReturning ? 'Di ritorno' : 'Nuovo'}
+                        </span>
+                        <span className="font-mono-tabular text-[11px] text-slate-500">
+                          {(v.visitorId || v.sessionId).slice(0, 12)}…
+                        </span>
+                      </div>
                     </td>
                   </tr>
                 ))}
