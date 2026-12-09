@@ -28,6 +28,7 @@ import heroArbitroFirstFrame from '../assets/images/hero_arbitro_first_frame.jpg
 import type { FirebaseEnvironmentDiagnostics } from '../lib/firebase';
 import type { ConfigurazionePublica } from '../lib/firestore';
 import { FicupLogo } from './FicupLogo';
+import { NewsFeedSection } from './NewsFeedSection';
 import { OfficialLeagueSection } from './OfficialLeagueSection';
 import { RegulationsSection } from './RegulationsSection';
 
@@ -627,6 +628,8 @@ export function HomePage({
       </section>
 
       <OfficialLeagueSection />
+
+      <NewsFeedSection />
 
       {/* =====================================================================
           4. LA NOSTRA STORIA — IL CUORE DEL PROGETTO

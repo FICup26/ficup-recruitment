@@ -1,6 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { isOriginAllowed, OFFICIAL_DATABASE_ID, OFFICIAL_PROJECT_ID, PORTAL_PROJECT_ID } from './config';
 import { AuthVerificationError, verifyPortalAdminFromHeader } from './firebaseAdmin';
+import { defaultNewsService, GazzettaNewsService } from './newsService';
 import { defaultOfficialService, OfficialFicupService } from './officialService';
 import { InvalidInputError, TeamConflictError, WhitelistViolationError } from './whitelist';
 
@@ -73,7 +74,10 @@ function isCandidatureWriteRoute(pathname: string): boolean {
   return clean === '/candidature' || clean === '/api/official/candidature';
 }
 
-export function createOfficialApiApp(service: OfficialFicupService = defaultOfficialService) {
+export function createOfficialApiApp(
+  service: OfficialFicupService = defaultOfficialService,
+  newsService: GazzettaNewsService = defaultNewsService
+) {
   const app = express();
   app.disable('x-powered-by');
 
@@ -283,6 +287,24 @@ export function createOfficialApiApp(service: OfficialFicupService = defaultOffi
       logTechnicalError('GET /comunicati', err);
       const resolved = resolveErrorStatus(err);
       res.status(resolved.statusCode).json({ ok: false, code: resolved.code, error: resolved.message });
+    }
+  });
+
+  // 9b. Feed notizie calcio ufficiale (La Gazzetta dello Sport RSS Calcio)
+  router.get('/news', async (req: Request, res: Response) => {
+    try {
+      const bypassCache = req.query.refresh === '1';
+      const data = await newsService.getFootballNews(bypassCache);
+      res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=60');
+      res.status(200).json(data);
+    } catch (err) {
+      logTechnicalError('GET /news', err);
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(503).json({
+        ok: false,
+        code: 'NEWS_FEED_UNAVAILABLE',
+        error: 'Le notizie calcistiche non sono al momento raggiungibili.',
+      });
     }
   });
 

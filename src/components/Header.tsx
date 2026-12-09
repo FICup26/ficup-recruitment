@@ -101,6 +101,13 @@ export function Header({ activeView, hasWaitingPass = false, onNavigate }: Heade
           </button>
           <button
             type="button"
+            onClick={() => handleLink('home', 'notizie-calcio')}
+            className="whitespace-nowrap shrink-0 py-1.5 border-b-2 border-transparent hover:text-[#0B1F4D] hover:border-[#C69214]/50 transition-colors cursor-pointer"
+          >
+            Notizie
+          </button>
+          <button
+            type="button"
             onClick={() => handleLink('home', 'la-nostra-storia')}
             className="whitespace-nowrap shrink-0 py-1.5 border-b-2 border-transparent hover:text-[#0B1F4D] hover:border-[#C69214]/50 transition-colors cursor-pointer"
           >
@@ -233,6 +240,13 @@ export function Header({ activeView, hasWaitingPass = false, onNavigate }: Heade
                   className="w-full min-h-[46px] text-left px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
                 >
                   ZONA VAR
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleLink('home', 'notizie-calcio')}
+                  className="w-full min-h-[46px] text-left px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+                >
+                  NOTIZIE CALCIO
                 </button>
                 <button
                   type="button"

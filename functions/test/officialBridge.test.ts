@@ -5,6 +5,7 @@ import { createOfficialApiApp } from '../src/app';
 import { ReadOnlyMemoryCache } from '../src/cache';
 import { isOriginAllowed } from '../src/config';
 import type { PortalStateAdapter, PortalTeamOverrideRecord } from '../src/firebaseAdmin';
+import { GazzettaNewsService, parseGazzettaRssXml } from '../src/newsService';
 import { OfficialFicupService, type OfficialDocReader } from '../src/officialService';
 import {
   assertAllowedOfficialDocPath,
@@ -982,4 +983,140 @@ test('Portal Staff Overrides: unlock makes hidden/blocked/assigned club selectab
     assert.equal(afterBody.teams.some((t) => t.nome === 'Bloccata City'), false);
   });
 });
+
+test('Gazzetta RSS Parser: decodes entities, strips HTML, validates HTTPS hosts, and deduplicates by guid/link', () => {
+  const sampleXml = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title><![CDATA[Gazzetta.it - Calcio]]></title>
+    <lastBuildDate>Tue, 08 Dec 2026 10:00:00 +0100</lastBuildDate>
+    <item>
+      <title><![CDATA[Roma &amp; Napoli, &quot;sfida scudetto&quot; all&#x27;Olimpico]]></title>
+      <link>https://www.gazzetta.it/Calcio/Serie-A/Roma/08-12-2026/roma-napoli.shtml</link>
+      <guid isPermaLink="true">https://www.gazzetta.it/Calcio/Serie-A/Roma/08-12-2026/roma-napoli.shtml</guid>
+      <pubDate>Tue, 08 Dec 2026 09:30:00 +0100</pubDate>
+      <dc:creator>Redazione Calcio</dc:creator>
+      <category>Calcio/Serie A/Roma</category>
+      <description><![CDATA[<p>Analisi pre-partita &mdash; tutto pronto per il big match.</p>]]></description>
+      <media:thumbnail url="https://dimages2.gazzettaobjects.it/files/thumb/roma-napoli.jpg" />
+    </item>
+    <item>
+      <title><![CDATA[Roma &amp; Napoli duplicato stesso guid]]></title>
+      <link>https://www.gazzetta.it/Calcio/Serie-A/Roma/08-12-2026/roma-napoli.shtml</link>
+      <guid isPermaLink="true">https://www.gazzetta.it/Calcio/Serie-A/Roma/08-12-2026/roma-napoli.shtml</guid>
+      <pubDate>Tue, 08 Dec 2026 09:30:00 +0100</pubDate>
+    </item>
+    <item>
+      <title>Articolo esterno non consentito</title>
+      <link>https://evil.example.com/fake-article</link>
+      <guid>evil-guid-1</guid>
+      <pubDate>Tue, 08 Dec 2026 09:40:00 +0100</pubDate>
+    </item>
+    <item>
+      <title>Inter-Milan, probabili formazioni</title>
+      <link>https://www.gazzetta.it/Calcio/Serie-A/Inter/08-12-2026/inter-milan.shtml</link>
+      <guid isPermaLink="true">https://www.gazzetta.it/Calcio/Serie-A/Inter/08-12-2026/inter-milan.shtml</guid>
+      <pubDate>Tue, 08 Dec 2026 09:50:00 +0100</pubDate>
+      <media:thumbnail url="http://insecure.example.com/blocked.jpg" />
+    </item>
+  </channel>
+</rss>`;
+
+  const parsed = parseGazzettaRssXml(sampleXml);
+  assert.equal(parsed.feedTitle, 'Gazzetta.it - Calcio');
+  assert.equal(parsed.articles.length, 2);
+  // Newest first (09:50 before 09:30)
+  assert.equal(parsed.articles[0].title, 'Inter-Milan, probabili formazioni');
+  assert.equal(parsed.articles[0].imageUrl, null); // http external host blocked
+  assert.equal(parsed.articles[1].title, 'Roma & Napoli, "sfida scudetto" all\'Olimpico');
+  assert.equal(parsed.articles[1].description, 'Analisi pre-partita — tutto pronto per il big match.');
+  assert.equal(
+    parsed.articles[1].imageUrl,
+    'https://dimages2.gazzettaobjects.it/files/thumb/roma-napoli.jpg'
+  );
+  assert.deepEqual(parsed.articles[1].categories, ['Calcio/Serie A/Roma']);
+});
+
+test('GET /news: serves cached Gazzetta RSS feed and fails gracefully with 503 when upstream fails', async () => {
+  const { reader } = createMockReader();
+  const cache = new ReadOnlyMemoryCache();
+  const service = new OfficialFicupService(reader, cache);
+
+  let fetchCalls = 0;
+  let shouldFail = false;
+  const newsService = new GazzettaNewsService(new ReadOnlyMemoryCache(), async () => {
+    fetchCalls += 1;
+    if (shouldFail) {
+      throw new Error('Upstream RSS offline');
+    }
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
+  <channel>
+    <title>Gazzetta.it</title>
+    <item>
+      <title>Juventus, rientro chiave</title>
+      <link>https://www.gazzetta.it/Calcio/Serie-A/Juventus/08-12-2026/juve.shtml</link>
+      <guid>https://www.gazzetta.it/Calcio/Serie-A/Juventus/08-12-2026/juve.shtml</guid>
+      <pubDate>Tue, 08 Dec 2026 11:00:00 +0100</pubDate>
+      <description>Aggiornamento allenamento bianconero.</description>
+      <media:thumbnail url="https://dimages2.gazzettaobjects.it/files/thumb/juve.jpg" />
+    </item>
+  </channel>
+</rss>`;
+  });
+
+  const app = createOfficialApiApp(service, newsService);
+  const server = app.listen(0);
+  const address = server.address() as AddressInfo;
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+
+  try {
+    const res1 = await fetch(`${baseUrl}/news`);
+    assert.equal(res1.status, 200);
+    assert.equal(res1.headers.get('cache-control'), 'public, max-age=300, stale-while-revalidate=60');
+    const body1 = (await res1.json()) as {
+      ok: boolean;
+      cacheHit: boolean;
+      totalArticles: number;
+      articles: Array<{ title: string; imageUrl: string | null }>;
+    };
+    assert.equal(body1.ok, true);
+    assert.equal(body1.cacheHit, false);
+    assert.equal(body1.totalArticles, 1);
+    assert.equal(body1.articles[0].title, 'Juventus, rientro chiave');
+    assert.equal(fetchCalls, 1);
+
+    // Second request uses 5-minute memory cache
+    const res2 = await fetch(`${baseUrl}/news`);
+    const body2 = (await res2.json()) as { cacheHit: boolean };
+    assert.equal(body2.cacheHit, true);
+    assert.equal(fetchCalls, 1);
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      server.close((err) => (err ? reject(err) : resolve()));
+    });
+  }
+
+  // Fresh app whose RSS upstream is failing returns HTTP 503 cleanly
+  shouldFail = true;
+  const failingNewsService = new GazzettaNewsService(new ReadOnlyMemoryCache(), async () => {
+    throw new Error('HTTP 502');
+  });
+  const failingApp = createOfficialApiApp(service, failingNewsService);
+  const failingServer = failingApp.listen(0);
+  const failingAddr = failingServer.address() as AddressInfo;
+
+  try {
+    const errRes = await fetch(`http://127.0.0.1:${failingAddr.port}/news`);
+    assert.equal(errRes.status, 503);
+    const errBody = (await errRes.json()) as { ok: boolean; code: string };
+    assert.equal(errBody.ok, false);
+    assert.equal(errBody.code, 'NEWS_FEED_UNAVAILABLE');
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      failingServer.close((err) => (err ? reject(err) : resolve()));
+    });
+  }
+});
+
 

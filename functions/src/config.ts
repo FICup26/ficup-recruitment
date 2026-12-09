@@ -17,7 +17,12 @@ export const CACHE_TTL_MS = {
   superlega: 3 * 60 * 1000, // 3 minuti
   zonaVarPublic: 2 * 60 * 1000, // 2 minuti
   comunicati: 5 * 60 * 1000, // 5 minuti
+  news: 5 * 60 * 1000, // 5 minuti (allineato a Cache-Control max-age=300 della fonte)
 } as const;
+
+export const OFFICIAL_GAZZETTA_RSS_URL =
+  'https://www.gazzetta.it/dynamic-feed/rss/section/Calcio.xml';
+export const OFFICIAL_GAZZETTA_SOURCE_NAME = 'La Gazzetta dello Sport';
 
 export const STATIC_ALLOWED_ORIGINS = new Set<string>([
   'https://ficup.web.app',
