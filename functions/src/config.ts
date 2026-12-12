@@ -20,6 +20,24 @@ export const CACHE_TTL_MS = {
   news: 5 * 60 * 1000, // 5 minuti (allineato a Cache-Control max-age=300 della fonte)
 } as const;
 
+export interface OfficialRssFeedSource {
+  id: string;
+  name: string;
+  url: string;
+  isGeneralLast?: boolean;
+}
+
+export const OFFICIAL_GAZZETTA_FEEDS: readonly OfficialRssFeedSource[] = [
+  { id: 'last', name: 'Tutte le notizie', url: 'https://www.gazzetta.it/dynamic-feed/rss/section/last.xml', isGeneralLast: true },
+  { id: 'calcio', name: 'Calcio', url: 'https://www.gazzetta.it/dynamic-feed/rss/section/Calcio.xml' },
+  { id: 'serie_a', name: 'Serie A', url: 'https://www.gazzetta.it/dynamic-feed/rss/section/Calcio/Serie-A.xml' },
+  { id: 'serie_b', name: 'Serie B', url: 'https://www.gazzetta.it/dynamic-feed/rss/section/Calcio/Serie-B.xml' },
+  { id: 'calciomercato', name: 'Calciomercato', url: 'https://www.gazzetta.it/dynamic-feed/rss/section/Calciomercato.xml' },
+  { id: 'estero', name: 'Calcio Estero', url: 'https://www.gazzetta.it/dynamic-feed/rss/section/Calcio/Estero.xml' },
+  { id: 'coppe', name: 'Coppe', url: 'https://www.gazzetta.it/dynamic-feed/rss/section/Calcio/coppe.xml' },
+  { id: 'nazionali', name: 'Nazionali', url: 'https://www.gazzetta.it/dynamic-feed/rss/section/Calcio/nazionali.xml' },
+] as const;
+
 export const OFFICIAL_GAZZETTA_RSS_URL =
   'https://www.gazzetta.it/dynamic-feed/rss/section/Calcio.xml';
 export const OFFICIAL_GAZZETTA_SOURCE_NAME = 'La Gazzetta dello Sport';
