@@ -5,7 +5,7 @@ import { FicupLogo } from './FicupLogo';
 import { setPendingOfficialTab } from './OfficialLeagueSection';
 import { PWAInstallButton } from './PWAInstallButton';
 
-export type AppView = 'home' | 'wizard' | 'waiting-room' | 'admin';
+export type AppView = 'home' | 'wizard' | 'waiting-room' | 'admin' | 'fantacalcio';
 
 interface HeaderProps {
   activeView: AppView;
@@ -98,6 +98,17 @@ export function Header({ activeView, hasWaitingPass = false, onNavigate }: Heade
             className="whitespace-nowrap shrink-0 py-1.5 border-b-2 border-transparent hover:text-[#0B1F4D] hover:border-[#0284C7]/50 transition-colors cursor-pointer"
           >
             Zona VAR
+          </button>
+          <button
+            type="button"
+            onClick={() => handleLink('fantacalcio')}
+            className={`whitespace-nowrap shrink-0 py-1.5 border-b-2 transition-colors cursor-pointer ${
+              activeView === 'fantacalcio'
+                ? 'border-[#0284C7] text-[#0B1F4D] font-semibold'
+                : 'border-transparent hover:text-[#0B1F4D] hover:border-[#0284C7]/50'
+            }`}
+          >
+            Hub Fantacalcio
           </button>
           <button
             type="button"
@@ -240,6 +251,17 @@ export function Header({ activeView, hasWaitingPass = false, onNavigate }: Heade
                   className="w-full min-h-[46px] text-left px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
                 >
                   ZONA VAR
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleLink('fantacalcio')}
+                  className={`w-full min-h-[46px] text-left px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+                    activeView === 'fantacalcio'
+                      ? 'bg-sky-50 text-[#0B1F4D] font-semibold border border-[#0284C7]/30'
+                      : 'text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  HUB FANTACALCIO SERIE A
                 </button>
                 <button
                   type="button"

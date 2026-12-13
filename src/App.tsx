@@ -2,6 +2,7 @@ import { MotionConfig } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { AdminPanel } from './components/AdminPanel';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { FantacalcioHubSection } from './components/FantacalcioHubSection';
 import { FicupLogo } from './components/FicupLogo';
 import { Header, type AppView } from './components/Header';
 import { HomePage } from './components/HomePage';
@@ -21,6 +22,7 @@ import {
   getPublicConfig,
   logPortalVisit,
   type ConfigurazionePublica,
+  type VisitaVista,
 } from './lib/firestore';
 import {
   loadWaitingRoomPass,
@@ -42,7 +44,18 @@ function resolveInitialView(): AppView {
   if (hash === 'waiting-room' || hash === 'waitingroom') {
     return 'waiting-room';
   }
+  if (hash === 'fantacalcio' || hash === 'hub-fantacalcio' || hash === 'hub') {
+    return 'fantacalcio';
+  }
+  const path = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+  if (!hash && (path === '/fantacalcio' || path === '/hub-fantacalcio')) {
+    return 'fantacalcio';
+  }
   return 'home';
+}
+
+function toPortalVisitView(view: AppView): VisitaVista {
+  return view === 'fantacalcio' ? 'home' : view;
 }
 
 function FicupPortal() {
@@ -58,7 +71,7 @@ function FicupPortal() {
       const next = resolveInitialView();
       setActiveView((prev) => {
         if (prev !== next) {
-          logPortalVisit({ vista: next, evento: 'VIEW_CHANGE' }).catch(() => null);
+          logPortalVisit({ vista: toPortalVisitView(next), evento: 'VIEW_CHANGE' }).catch(() => null);
           trackAnalyticsPageView(next);
         }
         return next;
@@ -71,7 +84,7 @@ function FicupPortal() {
   useEffect(() => {
     initOptionalAnalytics().catch(() => null);
     const initialView = resolveInitialView();
-    logPortalVisit({ vista: initialView, evento: 'PAGE_OPEN' }).catch(() => null);
+    logPortalVisit({ vista: toPortalVisitView(initialView), evento: 'PAGE_OPEN' }).catch(() => null);
     trackAnalyticsPageView(initialView);
 
     let cancelled = false;
@@ -111,7 +124,7 @@ function FicupPortal() {
 
   const handleNavigate = (view: AppView, sectionId?: string) => {
     if (view !== activeView) {
-      logPortalVisit({ vista: view, evento: 'VIEW_CHANGE' }).catch(() => null);
+      logPortalVisit({ vista: toPortalVisitView(view), evento: 'VIEW_CHANGE' }).catch(() => null);
       trackAnalyticsPageView(view);
     }
     setActiveView(view);
@@ -122,7 +135,12 @@ function FicupPortal() {
         window.location.hash = '#/candidatura';
       } else if (view === 'waiting-room') {
         window.location.hash = '#/waiting-room';
+      } else if (view === 'fantacalcio') {
+        window.location.hash = '#/fantacalcio';
       } else {
+        if (window.location.pathname !== '/' && window.history?.replaceState) {
+          window.history.replaceState(null, '', '/');
+        }
         window.location.hash = '';
       }
 
@@ -157,6 +175,7 @@ function FicupPortal() {
             hasWaitingPass={waitingPass !== null}
             onStartWizard={() => handleNavigate('wizard')}
             onOpenWaitingRoom={() => handleNavigate('waiting-room')}
+            onOpenFantacalcioHub={() => handleNavigate('fantacalcio')}
             onScrollToStory={() => handleNavigate('home', 'la-nostra-storia')}
           />
         )}
@@ -178,6 +197,8 @@ function FicupPortal() {
             onWaitingPassVerified={handleCandidaturaSubmitted}
           />
         )}
+
+        {activeView === 'fantacalcio' && <FantacalcioHubSection />}
 
         {activeView === 'admin' && (
           <AdminPanel
@@ -245,6 +266,13 @@ function FicupPortal() {
                 className="hover:text-[#0B1F4D] underline underline-offset-2 cursor-pointer"
               >
                 Area Personale
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNavigate('fantacalcio')}
+                className="hover:text-[#0B1F4D] underline underline-offset-2 cursor-pointer"
+              >
+                Hub Fantacalcio
               </button>
               <button
                 type="button"

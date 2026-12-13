@@ -16,6 +16,7 @@ import {
   RotateCcw,
   Search,
   Settings,
+  Share2,
   Shield,
   ShieldAlert,
   ShieldCheck,
@@ -61,6 +62,7 @@ import {
 import { parseFirestoreUiError } from '../lib/notifications';
 import { AdminCreaInserzioneSection } from './AdminCreaInserzioneSection';
 import { AdminDocumentiSection } from './AdminDocumentiSection';
+import { AdminStaffExportModal } from './AdminStaffExportModal';
 import { AdminVisiteSection } from './AdminVisiteSection';
 import { AdminWhatsappSection } from './AdminWhatsappSection';
 import { AdminZonaVarSection } from './AdminZonaVarSection';
@@ -148,6 +150,7 @@ export function AdminPanel({ publicConfig, onConfigSaved }: AdminPanelProps) {
   const [signingIn, setSigningIn] = useState(false);
 
   const [activeTab, setActiveTab] = useState<AdminTab>('candidature');
+  const [exportModalOpen, setExportModalOpen] = useState(false);
 
   // Candidature state
   const [candidature, setCandidature] = useState<CandidaturaRecord[]>([]);
@@ -846,14 +849,25 @@ export function AdminPanel({ publicConfig, onConfigSaved }: AdminPanelProps) {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleSignOut}
-            className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center justify-center gap-2 cursor-pointer shrink-0"
-          >
-            <LogOut className="w-4 h-4" />
-            <span>Disconnetti</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setExportModalOpen(true)}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0B1F4D] hover:bg-[#16347A] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Share2 className="w-4 h-4 text-[#F0D27A]" />
+              <span>Esporta e condividi</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Disconnetti</span>
+            </button>
+          </div>
         </div>
 
         {/* Admin Sub-Navigation Tabs */}
@@ -2076,6 +2090,11 @@ export function AdminPanel({ publicConfig, onConfigSaved }: AdminPanelProps) {
           </div>
         </div>
       )}
+
+      <AdminStaffExportModal
+        isOpen={exportModalOpen}
+        onClose={() => setExportModalOpen(false)}
+      />
     </div>
   );
 }
