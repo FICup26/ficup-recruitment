@@ -1,6 +1,11 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { isOriginAllowed, OFFICIAL_DATABASE_ID, OFFICIAL_PROJECT_ID, PORTAL_PROJECT_ID } from './config';
 import { AuthVerificationError, verifyPortalAdminFromHeader } from './firebaseAdmin';
+import {
+  defaultFantacalcioHubService,
+  FantacalcioHubService,
+  InvalidHubDayError,
+} from './fantacalcioHubService';
 import { defaultNewsService, GazzettaNewsService } from './newsService';
 import { defaultOfficialService, OfficialFicupService } from './officialService';
 import { InvalidInputError, TeamConflictError, WhitelistViolationError } from './whitelist';
@@ -10,6 +15,9 @@ function resolveErrorStatus(err: unknown): {
   code: string;
   message: string;
 } {
+  if (err instanceof InvalidHubDayError) {
+    return { statusCode: 400, code: 'INVALID_HUB_DAY', message: err.message };
+  }
   if (err instanceof InvalidInputError) {
     return { statusCode: 400, code: 'INVALID_INPUT', message: err.message };
   }
@@ -76,7 +84,8 @@ function isCandidatureWriteRoute(pathname: string): boolean {
 
 export function createOfficialApiApp(
   service: OfficialFicupService = defaultOfficialService,
-  newsService: GazzettaNewsService = defaultNewsService
+  newsService: GazzettaNewsService = defaultNewsService,
+  hubService: FantacalcioHubService = defaultFantacalcioHubService
 ) {
   const app = express();
   app.disable('x-powered-by');
@@ -304,6 +313,176 @@ export function createOfficialApiApp(
         ok: false,
         code: 'NEWS_FEED_UNAVAILABLE',
         error: 'Le notizie calcistiche non sono al momento raggiungibili.',
+      });
+    }
+  });
+
+  // 9c. Hub Fantacalcio Serie A (calendario completo, prob. formazioni, indisponibili/disciplina, classifica ufficiale)
+  router.get('/hub/overview', async (req: Request, res: Response) => {
+    try {
+      const bypassCache = req.query.refresh === '1';
+      const data = await hubService.getOverview(bypassCache);
+      res.setHeader(
+        'Cache-Control',
+        bypassCache ? 'no-store' : 'public, max-age=180, stale-while-revalidate=120'
+      );
+      res.status(200).json(data);
+    } catch (err) {
+      logTechnicalError('GET /hub/overview', err);
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(503).json({
+        ok: false,
+        code: 'HUB_DATA_UNAVAILABLE',
+        error: 'I dati ufficiali della Serie A non sono al momento disponibili.',
+      });
+    }
+  });
+
+  router.get('/hub/matchdays/:day', async (req: Request, res: Response) => {
+    try {
+      const bypassCache = req.query.refresh === '1';
+      const { matchday, cacheHit } = await hubService.getMatchdayBundle(req.params.day, bypassCache);
+      res.setHeader(
+        'Cache-Control',
+        bypassCache ? 'no-store' : 'public, max-age=180, stale-while-revalidate=120'
+      );
+      res.status(200).json({ ok: true, cacheHit, matchday });
+    } catch (err) {
+      if (err instanceof InvalidHubDayError) {
+        const resolved = resolveErrorStatus(err);
+        res.status(resolved.statusCode).json({
+          ok: false,
+          code: resolved.code,
+          error: resolved.message,
+        });
+        return;
+      }
+      logTechnicalError('GET /hub/matchdays/:day', err);
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(503).json({
+        ok: false,
+        code: 'HUB_MATCHDAY_UNAVAILABLE',
+        error: 'Le formazioni della giornata richiesta non sono al momento disponibili.',
+      });
+    }
+  });
+
+  router.get('/hub/standings', async (req: Request, res: Response) => {
+    try {
+      const bypassCache = req.query.refresh === '1';
+      const { standings, cacheHit } = await hubService.getStandings(bypassCache);
+      res.setHeader(
+        'Cache-Control',
+        bypassCache ? 'no-store' : 'public, max-age=180, stale-while-revalidate=120'
+      );
+      res.status(200).json({ ok: true, cacheHit, standings });
+    } catch (err) {
+      logTechnicalError('GET /hub/standings', err);
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(503).json({
+        ok: false,
+        code: 'HUB_STANDINGS_UNAVAILABLE',
+        error: 'La classifica ufficiale della Serie A non è al momento disponibile.',
+      });
+    }
+  });
+
+  router.get('/hub/stats', async (req: Request, res: Response) => {
+    try {
+      const bypassCache = req.query.refresh === '1';
+      const { stats, cacheHit } = await hubService.getSeasonStats(bypassCache);
+      res.setHeader(
+        'Cache-Control',
+        bypassCache ? 'no-store' : 'public, max-age=300, stale-while-revalidate=300'
+      );
+      res.status(200).json({ ok: true, cacheHit, stats });
+    } catch (err) {
+      logTechnicalError('GET /hub/stats', err);
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(503).json({
+        ok: false,
+        code: 'HUB_STATS_UNAVAILABLE',
+        error: 'Le statistiche stagionali di Serie A non sono al momento disponibili.',
+      });
+    }
+  });
+
+  router.get('/hub/scorers', async (req: Request, res: Response) => {
+    try {
+      const bypassCache = req.query.refresh === '1';
+      const { scorersData, cacheHit } = await hubService.getScorers(bypassCache);
+      res.setHeader(
+        'Cache-Control',
+        bypassCache ? 'no-store' : 'public, max-age=180, stale-while-revalidate=120'
+      );
+      res.status(200).json({ ok: true, cacheHit, scorersData });
+    } catch (err) {
+      logTechnicalError('GET /hub/scorers', err);
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(503).json({
+        ok: false,
+        code: 'HUB_SCORERS_UNAVAILABLE',
+        error: 'La classifica marcatori della Serie A non è al momento disponibile.',
+      });
+    }
+  });
+
+  router.get(['/hub/voti', '/hub/voti-sky', '/hub/pagelle'], async (req: Request, res: Response) => {
+    try {
+      const bypassCache = req.query.refresh === '1';
+      const rawDay = typeof req.query.day === 'string' ? req.query.day : undefined;
+      const { voti, cacheHit } = await hubService.getSkyVoti(rawDay, bypassCache);
+      res.setHeader(
+        'Cache-Control',
+        bypassCache ? 'no-store' : 'public, max-age=180, stale-while-revalidate=120'
+      );
+      res.status(200).json({ ok: true, cacheHit, voti });
+    } catch (err) {
+      if (err instanceof InvalidHubDayError) {
+        const resolved = resolveErrorStatus(err);
+        res.status(resolved.statusCode).json({
+          ok: false,
+          code: resolved.code,
+          error: resolved.message,
+        });
+        return;
+      }
+      logTechnicalError('GET /hub/voti', err);
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(503).json({
+        ok: false,
+        code: 'HUB_VOTI_UNAVAILABLE',
+        error: 'I voti Sky della giornata non sono al momento raggiungibili.',
+      });
+    }
+  });
+
+  router.get('/hub/highlights', async (req: Request, res: Response) => {
+    try {
+      const bypassCache = req.query.refresh === '1';
+      const rawDay = typeof req.query.day === 'string' ? req.query.day : undefined;
+      const { highlights, cacheHit } = await hubService.getSkyHighlights(rawDay, bypassCache);
+      res.setHeader(
+        'Cache-Control',
+        bypassCache ? 'no-store' : 'public, max-age=180, stale-while-revalidate=120'
+      );
+      res.status(200).json({ ok: true, cacheHit, highlights });
+    } catch (err) {
+      if (err instanceof InvalidHubDayError) {
+        const resolved = resolveErrorStatus(err);
+        res.status(resolved.statusCode).json({
+          ok: false,
+          code: resolved.code,
+          error: resolved.message,
+        });
+        return;
+      }
+      logTechnicalError('GET /hub/highlights', err);
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(503).json({
+        ok: false,
+        code: 'HUB_HIGHLIGHTS_UNAVAILABLE',
+        error: 'I collegamenti ai video highlights di Sky Sport non sono al momento disponibili.',
       });
     }
   });

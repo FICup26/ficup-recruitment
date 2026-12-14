@@ -1084,13 +1084,13 @@ test('GET /news: serves cached Gazzetta RSS feed and fails gracefully with 503 w
     assert.equal(body1.cacheHit, false);
     assert.equal(body1.totalArticles, 1);
     assert.equal(body1.articles[0].title, 'Juventus, rientro chiave');
-    assert.equal(fetchCalls, 1);
+    assert.equal(fetchCalls, 8);
 
     // Second request uses 5-minute memory cache
     const res2 = await fetch(`${baseUrl}/news`);
     const body2 = (await res2.json()) as { cacheHit: boolean };
     assert.equal(body2.cacheHit, true);
-    assert.equal(fetchCalls, 1);
+    assert.equal(fetchCalls, 8);
   } finally {
     await new Promise<void>((resolve, reject) => {
       server.close((err) => (err ? reject(err) : resolve()));

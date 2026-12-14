@@ -1,5 +1,23 @@
 import { resolveOfficialBridgeBaseUrl } from './officialFicupClient';
 
+export interface OfficialRssFeedSource {
+  id: string;
+  name: string;
+  url: string;
+  isGeneralLast?: boolean;
+}
+
+export const OFFICIAL_GAZZETTA_FEEDS: readonly OfficialRssFeedSource[] = [
+  { id: 'last', name: 'Tutte le notizie', url: 'https://www.gazzetta.it/dynamic-feed/rss/section/last.xml', isGeneralLast: true },
+  { id: 'calcio', name: 'Calcio', url: 'https://www.gazzetta.it/dynamic-feed/rss/section/Calcio.xml' },
+  { id: 'serie_a', name: 'Serie A', url: 'https://www.gazzetta.it/dynamic-feed/rss/section/Calcio/Serie-A.xml' },
+  { id: 'serie_b', name: 'Serie B', url: 'https://www.gazzetta.it/dynamic-feed/rss/section/Calcio/Serie-B.xml' },
+  { id: 'calciomercato', name: 'Calciomercato', url: 'https://www.gazzetta.it/dynamic-feed/rss/section/Calciomercato.xml' },
+  { id: 'estero', name: 'Calcio Estero', url: 'https://www.gazzetta.it/dynamic-feed/rss/section/Calcio/Estero.xml' },
+  { id: 'coppe', name: 'Coppe', url: 'https://www.gazzetta.it/dynamic-feed/rss/section/Calcio/coppe.xml' },
+  { id: 'nazionali', name: 'Nazionali', url: 'https://www.gazzetta.it/dynamic-feed/rss/section/Calcio/nazionali.xml' },
+] as const;
+
 export const OFFICIAL_GAZZETTA_RSS_URL =
   'https://www.gazzetta.it/dynamic-feed/rss/section/Calcio.xml';
 export const OFFICIAL_GAZZETTA_SOURCE_NAME = 'La Gazzetta dello Sport';
@@ -7,8 +25,8 @@ export const NEWS_AUTO_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 
 const REQUEST_TIMEOUT_MS = 10_000;
 const CLIENT_CACHE_TTL_MS = 5 * 60 * 1000;
-const NEWS_STORAGE_KEY = 'ficup_news_cache_v1';
-const MAX_STORED_ARTICLES = 30;
+const NEWS_STORAGE_KEY = 'ficup_news_cache_v2';
+const MAX_STORED_ARTICLES = 250;
 
 const ALLOWED_ARTICLE_HOST_SUFFIXES = ['.gazzetta.it'];
 const ALLOWED_IMAGE_HOST_SUFFIXES = [
@@ -42,6 +60,78 @@ export interface OfficialNewsFeedPayload {
   via: 'cloud_functions' | 'rss_direct';
   totalArticles: number;
   articles: OfficialNewsArticle[];
+}
+
+export type NewsCategoryFilter =
+  | 'tutte'
+  | 'serie_a'
+  | 'serie_b'
+  | 'serie_c'
+  | 'calciomercato'
+  | 'coppe'
+  | 'estero'
+  | 'nazionali';
+
+export function isFootballArticle(title: string, link: string, categories: string[]): boolean {
+  const normLink = link.toLowerCase();
+  if (normLink.includes('/calcio/') || normLink.includes('/calciomercato/')) {
+    return true;
+  }
+  const normCombined = `${title} ${categories.join(' ')}`.toLowerCase();
+  const footballKeywords = [
+    'calcio',
+    'serie a',
+    'serie b',
+    'serie c',
+    'serie-c',
+    'lega pro',
+    'champions league',
+    'europa league',
+    'conference league',
+    'coppa italia',
+    'supercoppa',
+    'mondiali',
+    'europei',
+    'nazionale',
+    'fantanews',
+    'calciomercato',
+    'scudetto',
+  ];
+  return footballKeywords.some((kw) => normCombined.includes(kw));
+}
+
+export function matchArticleCategoryFilter(
+  article: OfficialNewsArticle,
+  filter: NewsCategoryFilter
+): boolean {
+  if (filter === 'tutte') return true;
+  const cats = article.categories.map((c) => c.toLowerCase());
+  const link = (article.link || '').toLowerCase();
+  const title = (article.title || '').toLowerCase();
+  const combined = `${title} ${cats.join(' ')} ${link}`;
+
+  if (filter === 'serie_c') {
+    return /serie[- ]?c|lega[- ]?pro/i.test(combined);
+  }
+  if (filter === 'serie_b') {
+    return /serie[- ]?b\b/i.test(combined) && !/serie[- ]?c/i.test(combined);
+  }
+  if (filter === 'serie_a') {
+    return /serie[- ]?a\b/i.test(combined);
+  }
+  if (filter === 'calciomercato') {
+    return /calciomercato|mercato\b/i.test(combined);
+  }
+  if (filter === 'coppe') {
+    return /coppe|champions|europa league|conference league|coppa italia|supercoppa/i.test(combined);
+  }
+  if (filter === 'estero') {
+    return /estero|premier league|la liga|liga\b|bundesliga|ligue 1|eredivisie/i.test(combined);
+  }
+  if (filter === 'nazionali') {
+    return /nazionali|nazionale|mondiali|europei|nations league/i.test(combined);
+  }
+  return true;
 }
 
 export class NewsFeedError extends Error {
@@ -123,7 +213,6 @@ export function mergeDeduplicatedNews(
 ): OfficialNewsArticle[] {
   const map = new Map<string, OfficialNewsArticle>();
 
-  // Incoming takes precedence so updated descriptions/thumbnails overwrite stale entries
   for (const item of incoming) {
     const key = buildNewsDedupeKey(item.guid, item.link) || item.id;
     if (!key) continue;
@@ -135,11 +224,20 @@ export function mergeDeduplicatedNews(
 
   for (const prev of existing) {
     const key = buildNewsDedupeKey(prev.guid, prev.link) || prev.id;
-    if (!key || map.has(key)) continue;
-    map.set(key, {
-      ...prev,
-      id: key,
-    });
+    if (!key) continue;
+    const current = map.get(key);
+    if (!current) {
+      map.set(key, { ...prev, id: key });
+    } else {
+      // Merge unique categories and preserve longest description/valid image
+      const mergedCats = Array.from(new Set([...current.categories, ...prev.categories]));
+      map.set(key, {
+        ...current,
+        categories: mergedCats,
+        imageUrl: current.imageUrl || prev.imageUrl,
+        description: current.description.length >= prev.description.length ? current.description : prev.description,
+      });
+    }
   }
 
   return Array.from(map.values())
@@ -168,7 +266,6 @@ function extractImageFromItemElement(itemEl: Element): string | null {
     }
   }
 
-  // Fallback for namespaces where DOMParser strips prefix or matches localName
   const allChildren = itemEl.children;
   for (let i = 0; i < allChildren.length; i += 1) {
     const el = allChildren[i];
@@ -188,7 +285,14 @@ function extractImageFromItemElement(itemEl: Element): string | null {
   return null;
 }
 
-export function parseGazzettaRssXmlInBrowser(xmlText: string): OfficialNewsFeedPayload {
+export function parseGazzettaRssXmlInBrowser(
+  xmlText: string,
+  options?: { isGeneralLast?: boolean }
+): {
+  feedTitle: string;
+  feedBuildDateIso: string | null;
+  articles: OfficialNewsArticle[];
+} {
   if (!xmlText || !xmlText.includes('<rss')) {
     throw new NewsFeedError('Formato notizie non valido.', 'INVALID_RSS_XML');
   }
@@ -221,15 +325,6 @@ export function parseGazzettaRssXmlInBrowser(xmlText: string): OfficialNewsFeedP
     const guid = getDirectChildText(itemEl, 'guid') || link;
     const dedupeKey = buildNewsDedupeKey(guid, link);
     if (!dedupeKey || seenKeys.has(dedupeKey)) continue;
-    seenKeys.add(dedupeKey);
-
-    const description = stripHtmlToCleanText(getDirectChildText(itemEl, 'description')).slice(0, 3000);
-    const pubDateRaw = getDirectChildText(itemEl, 'pubDate');
-    const publishedAtIso = parseDateIso(pubDateRaw);
-    const author =
-      stripHtmlToCleanText(getDirectChildText(itemEl, 'dc:creator')) ||
-      stripHtmlToCleanText(getDirectChildText(itemEl, 'creator')) ||
-      null;
 
     const categoryEls = Array.from(itemEl.getElementsByTagName('category'));
     const categories = Array.from(
@@ -239,6 +334,20 @@ export function parseGazzettaRssXmlInBrowser(xmlText: string): OfficialNewsFeedP
           .filter(Boolean)
       )
     );
+
+    if (options?.isGeneralLast && !isFootballArticle(title, link, categories)) {
+      continue;
+    }
+
+    seenKeys.add(dedupeKey);
+
+    const description = stripHtmlToCleanText(getDirectChildText(itemEl, 'description')).slice(0, 3000);
+    const pubDateRaw = getDirectChildText(itemEl, 'pubDate');
+    const publishedAtIso = parseDateIso(pubDateRaw);
+    const author =
+      stripHtmlToCleanText(getDirectChildText(itemEl, 'dc:creator')) ||
+      stripHtmlToCleanText(getDirectChildText(itemEl, 'creator')) ||
+      null;
 
     const imageUrl = extractImageFromItemElement(itemEl);
 
@@ -255,27 +364,11 @@ export function parseGazzettaRssXmlInBrowser(xmlText: string): OfficialNewsFeedP
       categories,
       imageUrl,
     });
-
-    if (articles.length >= MAX_STORED_ARTICLES) {
-      break;
-    }
   }
 
-  articles.sort((a, b) => {
-    const tA = a.publishedAtIso ? Date.parse(a.publishedAtIso) : 0;
-    const tB = b.publishedAtIso ? Date.parse(b.publishedAtIso) : 0;
-    return tB - tA;
-  });
-
   return {
-    sourceName: OFFICIAL_GAZZETTA_SOURCE_NAME,
-    sourceFeedUrl: OFFICIAL_GAZZETTA_RSS_URL,
     feedTitle,
     feedBuildDateIso,
-    fetchedAtIso: new Date().toISOString(),
-    cacheHit: false,
-    via: 'rss_direct',
-    totalArticles: articles.length,
     articles,
   };
 }
@@ -381,7 +474,7 @@ async function fetchViaCloudFunctions(bypassCache: boolean): Promise<OfficialNew
     return {
       sourceName: body.sourceName || OFFICIAL_GAZZETTA_SOURCE_NAME,
       sourceFeedUrl: body.sourceFeedUrl || OFFICIAL_GAZZETTA_RSS_URL,
-      feedTitle: body.feedTitle || 'Gazzetta.it',
+      feedTitle: body.feedTitle || 'Calcio',
       feedBuildDateIso: body.feedBuildDateIso ?? null,
       fetchedAtIso: body.fetchedAtIso || new Date().toISOString(),
       cacheHit: Boolean(body.cacheHit),
@@ -395,46 +488,83 @@ async function fetchViaCloudFunctions(bypassCache: boolean): Promise<OfficialNew
 }
 
 async function fetchDirectOfficialRss(): Promise<OfficialNewsFeedPayload> {
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-
-  try {
-    const res = await fetch(OFFICIAL_GAZZETTA_RSS_URL, {
-      method: 'GET',
-      headers: {
-        Accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.5',
-      },
-      signal: controller.signal,
-    });
-
-    if (!res.ok) {
-      throw new NewsFeedError(
-        `Notizie calcio non raggiungibili (HTTP ${res.status}).`,
-        `HTTP_${res.status}`,
-        res.status
-      );
+  const fetchSingleFeed = async (feedMeta: (typeof OFFICIAL_GAZZETTA_FEEDS)[number]) => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    try {
+      const res = await fetch(feedMeta.url, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.5',
+        },
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const xml = await res.text();
+      return parseGazzettaRssXmlInBrowser(xml, { isGeneralLast: Boolean(feedMeta.isGeneralLast) });
+    } finally {
+      window.clearTimeout(timer);
     }
+  };
 
-    const xml = await res.text();
-    return parseGazzettaRssXmlInBrowser(xml);
-  } catch (err) {
-    if (err instanceof NewsFeedError) {
-      throw err;
-    }
-    if (err instanceof Error && err.name === 'AbortError') {
-      throw new NewsFeedError(
-        'Timeout durante il caricamento delle notizie calcio.',
-        'RSS_TIMEOUT',
-        504
-      );
-    }
-    throw new NewsFeedError(
-      'Notizie calcio momentaneamente non raggiungibili.',
-      'RSS_NETWORK_ERROR'
-    );
-  } finally {
-    window.clearTimeout(timer);
+  const settled = await Promise.allSettled(
+    OFFICIAL_GAZZETTA_FEEDS.map((f) => fetchSingleFeed(f))
+  );
+
+  const successful = settled.filter(
+    (r): r is PromiseFulfilledResult<ReturnType<typeof parseGazzettaRssXmlInBrowser>> =>
+      r.status === 'fulfilled'
+  );
+
+  if (successful.length === 0) {
+    throw new NewsFeedError('Notizie calcio momentaneamente non raggiungibili.', 'RSS_NETWORK_ERROR');
   }
+
+  const byDedupeKey = new Map<string, OfficialNewsArticle>();
+  let latestBuildDate: string | null = null;
+
+  for (const { value } of successful) {
+    if (value.feedBuildDateIso && (!latestBuildDate || value.feedBuildDateIso > latestBuildDate)) {
+      latestBuildDate = value.feedBuildDateIso;
+    }
+    for (const article of value.articles) {
+      const existing = byDedupeKey.get(article.id);
+      if (!existing) {
+        byDedupeKey.set(article.id, { ...article });
+      } else {
+        const mergedCategories = Array.from(new Set([...existing.categories, ...article.categories]));
+        byDedupeKey.set(article.id, {
+          ...existing,
+          categories: mergedCategories,
+          imageUrl: existing.imageUrl || article.imageUrl,
+          description:
+            existing.description.length >= article.description.length
+              ? existing.description
+              : article.description,
+        });
+      }
+    }
+  }
+
+  const mergedArticles = Array.from(byDedupeKey.values()).sort((a, b) => {
+    const tA = a.publishedAtIso ? Date.parse(a.publishedAtIso) : 0;
+    const tB = b.publishedAtIso ? Date.parse(b.publishedAtIso) : 0;
+    return tB - tA;
+  });
+
+  return {
+    sourceName: OFFICIAL_GAZZETTA_SOURCE_NAME,
+    sourceFeedUrl: OFFICIAL_GAZZETTA_RSS_URL,
+    feedTitle: 'Rassegna Calcistica',
+    feedBuildDateIso: latestBuildDate,
+    fetchedAtIso: new Date().toISOString(),
+    cacheHit: false,
+    via: 'rss_direct',
+    totalArticles: mergedArticles.length,
+    articles: mergedArticles.slice(0, MAX_STORED_ARTICLES),
+  };
 }
 
 export async function fetchOfficialFootballNews(
@@ -458,7 +588,6 @@ export async function fetchOfficialFootballNews(
       try {
         payload = await fetchViaCloudFunctions(bypassCache);
       } catch {
-        // Fallback to direct official CORS-enabled Gazzetta RSS if Cloud Function endpoint is not yet deployed
         payload = await fetchDirectOfficialRss();
       }
     } else {
