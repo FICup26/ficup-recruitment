@@ -8,19 +8,13 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
-  ExternalLink,
-  FileCheck2,
-  Lock,
   MapPin,
-  PlayCircle,
   RefreshCw,
   Search,
   ShieldAlert,
-  Star,
   Stethoscope,
   Trophy,
   Users,
-  Video,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -29,27 +23,17 @@ import {
   fetchHubOverview,
   fetchHubScorers,
   fetchHubSeasonStats,
-  fetchHubSkyHighlights,
-  fetchHubSkyVoti,
-  fetchHubVoti,
   type DisciplineCategory,
   type HubMatchdayBundle,
   type HubMatchFixture,
   type HubOverviewPayload,
   type HubScorersData,
   type HubSeasonStatsData,
-  type HubSkyHighlightsData,
-  type HubSkyVotiData,
-  type HubVotiData,
   type LineupPlayer,
   type PlayerRoleCode,
   type QualificationType,
   type SerieAStandingsRow,
-  type SkyMatchHighlightItem,
-  type SkyMatchVotiSummary,
-  type SkyPlayerVote,
   type TeamLineupData,
-  type VotiPlayerRow,
 } from '../lib/fantacalcioClient';
 import {
   loadPlayerPhotosIndex,
@@ -62,8 +46,6 @@ type HubTab =
   | 'calendario'
   | 'indisponibili'
   | 'classifica'
-  | 'voti'
-  | 'highlights'
   | 'statistiche'
   | 'marcatori';
 type DisciplineFilter = 'tutti' | DisciplineCategory;
@@ -872,13 +854,6 @@ export function FantacalcioHubSection() {
   const lineupsCarouselRef = useRef<HTMLDivElement | null>(null);
   const [activeCarouselIdx, setActiveCarouselIdx] = useState<number>(0);
 
-  // Voti e fantavoti tab state
-  const [votiData, setVotiData] = useState<HubVotiData | null>(null);
-  const [selectedVotiDay, setSelectedVotiDay] = useState<number | null>(null);
-  const [selectedVotiMatchId, setSelectedVotiMatchId] = useState<string>('ALL');
-  const [votiSearchQuery, setVotiSearchQuery] = useState<string>('');
-  const [loadingVoti, setLoadingVoti] = useState<boolean>(false);
-
   // Statistiche stagionali tab state
   const [statsData, setStatsData] = useState<HubSeasonStatsData | null>(null);
   const [loadingStats, setLoadingStats] = useState<boolean>(false);
@@ -994,20 +969,6 @@ export function FantacalcioHubSection() {
     }
   }, []);
 
-  const loadVoti = useCallback(async (day?: number | null, bypassCache = false) => {
-    setLoadingVoti(true);
-    try {
-      const data = await fetchHubVoti(day ?? null, bypassCache);
-      setVotiData(data);
-      if (data.round !== null) {
-        setSelectedVotiDay(data.round);
-      }
-      setSelectedVotiMatchId('ALL');
-    } finally {
-      setLoadingVoti(false);
-    }
-  }, []);
-
   useEffect(() => {
     void loadInitialOverview(false);
   }, [loadInitialOverview]);
@@ -1019,9 +980,6 @@ export function FantacalcioHubSection() {
     if (activeTab === 'marcatori' && !scorersData && !loadingScorers) {
       void loadScorers(false);
     }
-    if (activeTab === 'voti' && !votiData && !loadingVoti) {
-      void loadVoti(selectedVotiDay, false);
-    }
   }, [
     activeTab,
     statsData,
@@ -1030,10 +988,6 @@ export function FantacalcioHubSection() {
     scorersData,
     loadingScorers,
     loadScorers,
-    votiData,
-    loadingVoti,
-    loadVoti,
-    selectedVotiDay,
   ]);
 
   const handleSelectDay = useCallback(
@@ -1479,7 +1433,6 @@ export function FantacalcioHubSection() {
                 void loadInitialOverview(true);
                 if (activeTab === 'statistiche') void loadSeasonStats(true);
                 if (activeTab === 'marcatori') void loadScorers(true);
-                if (activeTab === 'voti') void loadVoti(selectedVotiDay, true);
               }}
               disabled={refreshing || loadingOverview}
               className="min-h-[42px] px-3.5 py-2 rounded-lg border border-slate-200 bg-slate-50 text-[#0B1F4D] text-xs sm:text-sm font-semibold hover:bg-slate-100 active:scale-[0.98] transition-all inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 whitespace-nowrap"
@@ -1490,18 +1443,18 @@ export function FantacalcioHubSection() {
           </div>
         </div>
 
-        {/* Dedicated 7-Tab Navigation (flat, full-width, zero truncated labels on 320px+) */}
+        {/* Dedicated 6-Tab Navigation (flat, full-width, zero truncated labels on 320px+) */}
         <div
           role="tablist"
           aria-label="Sezioni Hub Fantacalcio"
-          className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1 border-t border-b border-slate-200 bg-slate-50/70 py-1.5"
+          className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1 border-t border-b border-slate-200 bg-slate-50/70 py-1.5"
         >
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === 'probabili'}
             onClick={() => setActiveTab('probabili')}
-            className={`min-h-[42px] px-1.5 sm:px-2.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold leading-tight inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer text-center ${
+            className={`min-h-[42px] px-1.5 sm:px-2 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold leading-tight inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer text-center ${
               activeTab === 'probabili'
                 ? 'bg-white text-[#0B1F4D] shadow-xs ring-1 ring-slate-200'
                 : 'text-slate-600 hover:text-[#0B1F4D]'
@@ -1516,7 +1469,7 @@ export function FantacalcioHubSection() {
             role="tab"
             aria-selected={activeTab === 'calendario'}
             onClick={() => setActiveTab('calendario')}
-            className={`min-h-[42px] px-1.5 sm:px-2.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold leading-tight inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer text-center ${
+            className={`min-h-[42px] px-1.5 sm:px-2 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold leading-tight inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer text-center ${
               activeTab === 'calendario'
                 ? 'bg-white text-[#0B1F4D] shadow-xs ring-1 ring-slate-200'
                 : 'text-slate-600 hover:text-[#0B1F4D]'
@@ -1531,7 +1484,7 @@ export function FantacalcioHubSection() {
             role="tab"
             aria-selected={activeTab === 'indisponibili'}
             onClick={() => setActiveTab('indisponibili')}
-            className={`min-h-[42px] px-1.5 sm:px-2.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold leading-tight inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer text-center ${
+            className={`min-h-[42px] px-1.5 sm:px-2 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold leading-tight inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer text-center ${
               activeTab === 'indisponibili'
                 ? 'bg-white text-[#0B1F4D] shadow-xs ring-1 ring-slate-200'
                 : 'text-slate-600 hover:text-[#0B1F4D]'
@@ -1546,7 +1499,7 @@ export function FantacalcioHubSection() {
             role="tab"
             aria-selected={activeTab === 'classifica'}
             onClick={() => setActiveTab('classifica')}
-            className={`min-h-[42px] px-1.5 sm:px-2.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold leading-tight inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer text-center ${
+            className={`min-h-[42px] px-1.5 sm:px-2 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold leading-tight inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer text-center ${
               activeTab === 'classifica'
                 ? 'bg-white text-[#0B1F4D] shadow-xs ring-1 ring-slate-200'
                 : 'text-slate-600 hover:text-[#0B1F4D]'
@@ -1559,24 +1512,9 @@ export function FantacalcioHubSection() {
           <button
             type="button"
             role="tab"
-            aria-selected={activeTab === 'voti'}
-            onClick={() => setActiveTab('voti')}
-            className={`min-h-[42px] px-1.5 sm:px-2.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold leading-tight inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer text-center ${
-              activeTab === 'voti'
-                ? 'bg-white text-[#0B1F4D] shadow-xs ring-1 ring-slate-200'
-                : 'text-slate-600 hover:text-[#0B1F4D]'
-            }`}
-          >
-            <FileCheck2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-700 shrink-0" />
-            <span>Voti e fantavoti</span>
-          </button>
-
-          <button
-            type="button"
-            role="tab"
             aria-selected={activeTab === 'statistiche'}
             onClick={() => setActiveTab('statistiche')}
-            className={`min-h-[42px] px-1.5 sm:px-2.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold leading-tight inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer text-center ${
+            className={`min-h-[42px] px-1.5 sm:px-2 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold leading-tight inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer text-center ${
               activeTab === 'statistiche'
                 ? 'bg-white text-[#0B1F4D] shadow-xs ring-1 ring-slate-200'
                 : 'text-slate-600 hover:text-[#0B1F4D]'
@@ -1591,7 +1529,7 @@ export function FantacalcioHubSection() {
             role="tab"
             aria-selected={activeTab === 'marcatori'}
             onClick={() => setActiveTab('marcatori')}
-            className={`col-span-2 sm:col-span-2 lg:col-span-1 min-h-[42px] px-1.5 sm:px-2.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold leading-tight inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer text-center ${
+            className={`min-h-[42px] px-1.5 sm:px-2 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold leading-tight inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer text-center ${
               activeTab === 'marcatori'
                 ? 'bg-white text-[#0B1F4D] shadow-xs ring-1 ring-slate-200'
                 : 'text-slate-600 hover:text-[#0B1F4D]'
@@ -2301,299 +2239,7 @@ export function FantacalcioHubSection() {
           </div>
         )}
 
-        {/* TAB 5: VOTI E FANTAVOTI */}
-        {overview && activeTab === 'voti' && (() => {
-          const activeVotiRound = votiData?.round ?? selectedVotiDay ?? overview.currentDay;
-          const roundChoices =
-            votiData && votiData.availableRounds.length > 0
-              ? votiData.availableRounds
-              : Array.from({ length: overview.numberDays || 38 }, (_, i) => i + 1);
-          const votiMatches = votiData?.matches ?? [];
-          const normalizedQuery = votiSearchQuery.trim().toLowerCase();
-
-          const filterVotiPlayers = (players: VotiPlayerRow[]) => {
-            if (!normalizedQuery) return players;
-            return players.filter((p) => p.playerName.toLowerCase().includes(normalizedQuery));
-          };
-
-          const filteredVotiMatches = votiMatches.filter((m) => {
-            if (selectedVotiMatchId !== 'ALL' && m.matchId !== selectedVotiMatchId) return false;
-            if (!normalizedQuery) return true;
-            const hay = `${m.homeTeamName} ${m.awayTeamName}`.toLowerCase();
-            if (hay.includes(normalizedQuery)) return true;
-            return (
-              filterVotiPlayers(m.homePlayers).length > 0 ||
-              filterVotiPlayers(m.awayPlayers).length > 0
-            );
-          });
-
-          const renderVotiTeamBlock = (
-            teamName: string,
-            players: VotiPlayerRow[],
-            sideLabel: 'Casa' | 'Trasferta'
-          ) => {
-            const visiblePlayers = filterVotiPlayers(players);
-            if (visiblePlayers.length === 0) return null;
-            const crestUrl = teamCrestByNormalizedName.get(teamName.trim().toLowerCase()) || '';
-            return (
-              <div className="min-w-0">
-                <div className="px-2.5 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <TeamCrest crestUrl={crestUrl} teamName={teamName} size="xs" />
-                    <span className="font-display text-xs sm:text-sm font-extrabold text-[#0B1F4D] truncate">
-                      {teamName}
-                    </span>
-                  </div>
-                  <span className="text-[11px] font-semibold text-slate-500 shrink-0">
-                    {sideLabel}
-                  </span>
-                </div>
-
-                <table className="w-full table-fixed border-collapse text-left">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50/60 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                      <th className="py-2 pl-2.5 pr-1">Calciatore &amp; Bonus/Malus</th>
-                      <th className="py-2 px-1 w-14 text-center" title="Voto base della prestazione">
-                        Voto
-                      </th>
-                      <th className="py-2 pl-1 pr-2.5 w-16 text-center text-[#0284C7]" title="Voto comprensivo di bonus e malus">
-                        Fantavoto
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-xs">
-                    {visiblePlayers.map((p, idx) => {
-                      const photoUrl = resolvePlayerPhotoUrl(photosIndex, {
-                        teamName,
-                        playerName: p.playerName,
-                      });
-                      return (
-                        <tr key={`${teamName}-${p.playerName}-${idx}`} className="hover:bg-slate-50/70">
-                          <td className="py-2 pl-2.5 pr-1 min-w-0 align-top">
-                            <div className="flex items-start gap-2 min-w-0">
-                              <PlayerPortraitThumb
-                                photoUrl={photoUrl}
-                                playerName={p.playerName}
-                                size="sm"
-                              />
-                              <div className="min-w-0 flex-1 space-y-1">
-                                <div className="flex items-center gap-1.5 min-w-0">
-                                  {p.roleCode && (
-                                    <span className="font-mono-tabular text-[10px] font-bold text-slate-500 shrink-0">
-                                      {p.roleCode}
-                                    </span>
-                                  )}
-                                  <span className="font-bold text-[#0B1F4D] truncate">
-                                    {p.playerName}
-                                  </span>
-                                  {p.subStatus === 'in' && (
-                                    <span className="text-[10px] font-semibold text-emerald-700 shrink-0">
-                                      Entr.
-                                    </span>
-                                  )}
-                                  {p.subStatus === 'out' && (
-                                    <span className="text-[10px] font-semibold text-amber-700 shrink-0">
-                                      Usc.
-                                    </span>
-                                  )}
-                                </div>
-                                {p.bonusMalus.length > 0 && (
-                                  <div className="flex flex-wrap gap-1">
-                                    {p.bonusMalus.map((bm, bmIdx) => (
-                                      <span
-                                        key={`${bm.key}-${bmIdx}`}
-                                        className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold ${
-                                          bm.kind === 'bonus'
-                                            ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                                            : 'bg-rose-50 text-rose-800 border border-rose-200'
-                                        }`}
-                                      >
-                                        {bm.label}
-                                        {bm.count > 1 ? ` ×${bm.count}` : ''}
-                                      </span>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          </td>
-                          <td className="py-2 px-1 text-center font-mono-tabular font-bold text-[#0B1F4D] align-middle whitespace-nowrap">
-                            {p.voto ?? '—'}
-                          </td>
-                          <td className="py-2 pl-1 pr-2.5 text-center font-mono-tabular font-black text-[#0284C7] align-middle whitespace-nowrap">
-                            {p.fantavoto ?? '—'}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            );
-          };
-
-          return (
-            <div role="tabpanel" className="space-y-4">
-              <div className="space-y-1.5">
-                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
-                  <div>
-                    <h2 className="font-display text-lg sm:text-2xl font-extrabold text-[#0B1F4D]">
-                      {votiData?.hasPagelleText
-                        ? 'Voti, fantavoti e pagelle Serie A'
-                        : 'Voti e fantavoti Serie A'}
-                    </h2>
-                    <p className="text-xs text-slate-600">
-                      {activeVotiRound ? `${activeVotiRound}° Giornata` : 'Turno corrente'}
-                      {votiData?.seasonLabel ? ` • Stagione ${votiData.seasonLabel}` : ''}
-                      {votiData?.lastUpdateText ? ` • ${votiData.lastUpdateText}` : ''}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Clear Voto vs Fantavoto distinction */}
-                <div className="border-t border-b border-slate-200 bg-slate-50/70 py-2 px-2.5 text-[11px] sm:text-xs text-slate-700 flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-5">
-                  <span>
-                    <strong className="text-[#0B1F4D]">Voto:</strong> valutazione tecnica della
-                    prestazione in campo (<span className="font-mono-tabular">S.V.</span> = senza
-                    voto).
-                  </span>
-                  <span>
-                    <strong className="text-[#0284C7]">Fantavoto:</strong> voto comprensivo di
-                    bonus e malus (gol, assist, rigori, cartellini).
-                  </span>
-                </div>
-              </div>
-
-              {/* Matchday + Match + Search controls */}
-              <div className="border-t border-b border-slate-200 bg-white py-2.5 px-1 sm:px-2 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5">
-                <div className="lg:col-span-3 flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => void loadVoti(Math.max(1, activeVotiRound - 1), false)}
-                    disabled={loadingVoti || activeVotiRound <= 1}
-                    aria-label="Giornata voti precedente"
-                    className="min-h-[42px] min-w-[42px] inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-[#0B1F4D] hover:bg-slate-100 disabled:opacity-40 cursor-pointer shrink-0"
-                  >
-                    <ChevronLeft className="w-5 h-5" />
-                  </button>
-                  <select
-                    value={activeVotiRound}
-                    onChange={(e) => void loadVoti(Number(e.target.value), false)}
-                    disabled={loadingVoti}
-                    aria-label="Seleziona giornata voti"
-                    className="flex-1 min-w-0 min-h-[42px] px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white font-display text-sm font-bold text-[#0B1F4D] focus:outline-none focus:ring-2 focus:ring-[#0284C7]"
-                  >
-                    {roundChoices.map((d) => (
-                      <option key={d} value={d}>
-                        {d}° Giornata
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => void loadVoti(Math.min(38, activeVotiRound + 1), false)}
-                    disabled={loadingVoti || activeVotiRound >= 38}
-                    aria-label="Giornata voti successiva"
-                    className="min-h-[42px] min-w-[42px] inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-[#0B1F4D] hover:bg-slate-100 disabled:opacity-40 cursor-pointer shrink-0"
-                  >
-                    <ChevronRight className="w-5 h-5" />
-                  </button>
-                </div>
-
-                <div className="lg:col-span-4">
-                  <select
-                    value={selectedVotiMatchId}
-                    onChange={(e) => setSelectedVotiMatchId(e.target.value)}
-                    aria-label="Filtra per partita voti"
-                    className="w-full min-h-[42px] px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-sm font-semibold text-[#0B1F4D] focus:outline-none focus:ring-2 focus:ring-[#0284C7]"
-                  >
-                    <option value="ALL">Tutte le partite ({votiMatches.length})</option>
-                    {votiMatches.map((m) => (
-                      <option key={m.matchId} value={m.matchId}>
-                        {m.matchTitle}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="sm:col-span-2 lg:col-span-5 relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="search"
-                    value={votiSearchQuery}
-                    onChange={(e) => setVotiSearchQuery(e.target.value)}
-                    placeholder="Cerca calciatore o squadra..."
-                    className="w-full min-h-[42px] pl-9 pr-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-sm text-[#0B1F4D] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0284C7]"
-                  />
-                </div>
-              </div>
-
-              {loadingVoti ? (
-                <div className="space-y-3">
-                  <div className="h-28 bg-slate-100 animate-pulse" />
-                  <div className="h-28 bg-slate-100 animate-pulse" />
-                </div>
-              ) : votiData && votiMatches.length > 0 && filteredVotiMatches.length > 0 ? (
-                <div className="space-y-4">
-                  {filteredVotiMatches.map((m) => {
-                    const hasVotes =
-                      m.status === 'available' &&
-                      (m.homePlayers.length > 0 || m.awayPlayers.length > 0);
-                    return (
-                      <article
-                        key={m.matchId}
-                        className="border-t border-b border-slate-200 bg-white overflow-hidden"
-                      >
-                        <div className="px-2.5 sm:px-4 py-2.5 border-b border-slate-200 bg-slate-50/80 flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <h3 className="font-display text-sm sm:text-base font-black text-[#0B1F4D] truncate">
-                              {m.homeTeamName}
-                              {m.homeScore !== null && m.awayScore !== null
-                                ? ` ${m.homeScore} - ${m.awayScore} `
-                                : ' - '}
-                              {m.awayTeamName}
-                            </h3>
-                          </div>
-                          <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-2">
-                            <span>{activeVotiRound}° Giornata</span>
-                            {m.dateLabel && <span>• {m.dateLabel}</span>}
-                            {m.venue && <span className="hidden sm:inline">• {m.venue}</span>}
-                          </div>
-                        </div>
-
-                        {hasVotes ? (
-                          <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
-                            {renderVotiTeamBlock(m.homeTeamName, m.homePlayers, 'Casa')}
-                            {renderVotiTeamBlock(m.awayTeamName, m.awayPlayers, 'Trasferta')}
-                          </div>
-                        ) : (
-                          <div className="p-4 text-center text-xs sm:text-sm text-slate-500">
-                            Voti e fantavoti non ancora disponibili per questa partita.
-                          </div>
-                        )}
-                      </article>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="border-t border-b border-amber-200 bg-amber-50/70 p-4 sm:p-5 flex items-start gap-3">
-                  <Lock className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
-                  <div className="space-y-1 text-xs sm:text-sm text-amber-950">
-                    <p className="font-bold">
-                      Voti e fantavoti non disponibili per la visualizzazione corrente
-                    </p>
-                    <p className="text-amber-900/90 leading-relaxed">
-                      {votiData?.reasonMessage ||
-                        'I voti e fantavoti della giornata non sono al momento leggibili: nessun valore viene simulato o inventato.'}
-                    </p>
-                  </div>
-                </div>
-              )}
-            </div>
-          );
-        })()}
-
-        {/* TAB 6: STATISTICHE STAGIONALI 2026/27 */}
+        {/* TAB 5: STATISTICHE STAGIONALI 2026/27 */}
         {overview && activeTab === 'statistiche' && (
           <div role="tabpanel" className="space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">

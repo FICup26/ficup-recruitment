@@ -282,6 +282,113 @@ export function getSuggestedTemplateForState(stato: CandidaturaStato): Notificat
   }
 }
 
+export type ProvisionalWhatsappVariant = 'STANDARD' | 'CLUB_IMPEGNATI';
+
+export interface ProvisionalWhatsappInvite {
+  hasValidPhone: boolean;
+  normalizedDigits: string | null;
+  provisionalLink: string;
+  hasValidLink: boolean;
+  variant: ProvisionalWhatsappVariant;
+  message: string;
+  whatsappHref: string | null;
+}
+
+const FALLBACK_PROVISIONAL_WA_LINK =
+  'https://chat.whatsapp.com/CHGf7PH7hsDJhrgWpzsWUU?s=cl&p=a&iam=2';
+
+export function normalizePhoneForWhatsapp(rawPhone: string | null | undefined): string | null {
+  const cleaned = (rawPhone || '').replace(/[^0-9+]/g, '');
+  if (!cleaned) return null;
+
+  let digits = cleaned.startsWith('+')
+    ? cleaned.slice(1)
+    : cleaned.startsWith('00')
+      ? cleaned.slice(2)
+      : cleaned;
+
+  digits = digits.replace(/\D/g, '');
+  if (!digits) return null;
+
+  // Italian mobile without country prefix (e.g., 3331234567 -> 393331234567)
+  if (!digits.startsWith('39') && digits.startsWith('3') && digits.length >= 9 && digits.length <= 10) {
+    digits = `39${digits}`;
+  }
+
+  return digits.length >= 8 && digits.length <= 15 ? digits : null;
+}
+
+export function buildWhatsappDirectHref(
+  rawPhone: string | null | undefined,
+  message: string
+): string | null {
+  const digits = normalizePhoneForWhatsapp(rawPhone);
+  if (!digits) return null;
+  return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+}
+
+export function buildProvisionalWhatsappInvite(
+  candidatura: Pick<
+    CandidaturaRecord,
+    'nome' | 'cognome' | 'codiceCandidatura' | 'cellulare' | 'nomeSquadra' | 'squadraZonaVarNome' | 'tipoCandidatura'
+  >,
+  provisionalGroupUrl?: string | null,
+  variant: ProvisionalWhatsappVariant = 'STANDARD'
+): ProvisionalWhatsappInvite {
+  const rawLink = (provisionalGroupUrl || '').trim() || FALLBACK_PROVISIONAL_WA_LINK;
+  const hasValidLink = /^https:\/\/chat\.whatsapp\.com\/[A-Za-z0-9]+/i.test(rawLink);
+  const normalizedDigits = normalizePhoneForWhatsapp(candidatura.cellulare);
+
+  const isLibera =
+    candidatura.tipoCandidatura === 'LIBERA' ||
+    candidatura.nomeSquadra.trim().toUpperCase() === 'CANDIDATURA LIBERA';
+  const chosenTeam = (candidatura.squadraZonaVarNome || candidatura.nomeSquadra || '').trim();
+  const teamNote = isLibera
+    ? ' (candidatura libera)'
+    : chosenTeam
+      ? ` per la squadra "${chosenTeam}"`
+      : '';
+
+  const firstName = (candidatura.nome || '').trim() || 'Mister';
+
+  const message =
+    variant === 'CLUB_IMPEGNATI'
+      ? [
+          `Ciao ${firstName}!`,
+          `Qui è lo staff di FANTA ITALIA CUP (FICUP).`,
+          ``,
+          `Abbiamo ricevuto la tua candidatura (${candidatura.codiceCandidatura})${teamNote}.`,
+          `Al momento tutti i club della lega risultano momentaneamente impegnati, ma la tua richiesta è già registrata tra le candidature attive.`,
+          ``,
+          `Ti invitiamo a entrare subito nel nostro gruppo WhatsApp provvisorio: lì potrai attendere in prima fila il tuo ingresso ufficiale, restare aggiornato in tempo reale non appena si libererà una panchina o si aprirà una nuova opportunità e iniziare a conoscere lo staff e la community FICUP:`,
+          rawLink,
+          ``,
+          `Entra subito nel gruppo per non perdere la priorità: ti aspettiamo!`,
+        ].join('\n')
+      : [
+          `Ciao ${firstName}!`,
+          `Qui è lo staff di FANTA ITALIA CUP (FICUP).`,
+          ``,
+          `Abbiamo ricevuto la tua candidatura (${candidatura.codiceCandidatura})${teamNote}.`,
+          `Ti invitiamo a entrare subito nel nostro gruppo WhatsApp provvisorio per il coordinamento iniziale e le prossime indicazioni:`,
+          rawLink,
+          ``,
+          `Ti aspettiamo in gruppo!`,
+        ].join('\n');
+
+  return {
+    hasValidPhone: Boolean(normalizedDigits),
+    normalizedDigits,
+    provisionalLink: rawLink,
+    hasValidLink,
+    variant,
+    message,
+    whatsappHref: normalizedDigits
+      ? `https://wa.me/${normalizedDigits}?text=${encodeURIComponent(message)}`
+      : null,
+  };
+}
+
 export function parseFirestoreUiError(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
   try {
