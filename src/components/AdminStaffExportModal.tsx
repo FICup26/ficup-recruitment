@@ -22,6 +22,8 @@ import {
   renderCalendarDayPng,
   renderProbabiliMatchPng,
   renderSeasonStatsPngs,
+  SHARE_BATCH_SIZE,
+  splitImagesIntoShareBatches,
   triggerBlobDownload,
   type GeneratedExportImage,
   type StatsExportScope,
@@ -49,6 +51,7 @@ export function AdminStaffExportModal({ isOpen, onClose }: AdminStaffExportModal
   const [generationNotes, setGenerationNotes] = useState<string[]>([]);
   const [generationError, setGenerationError] = useState('');
   const [images, setImages] = useState<GeneratedExportImage[]>([]);
+  const [sharedBatchIndices, setSharedBatchIndices] = useState<number[]>([]);
   const [shareFeedback, setShareFeedback] = useState('');
   const [previewImage, setPreviewImage] = useState<GeneratedExportImage | null>(null);
 
@@ -95,6 +98,10 @@ export function AdminStaffExportModal({ isOpen, onClose }: AdminStaffExportModal
   );
 
   const shareSupport = useMemo(() => checkNativeMultiFileShareSupport(images), [images]);
+  const shareBatches = useMemo(
+    () => splitImagesIntoShareBatches(images, SHARE_BATCH_SIZE),
+    [images]
+  );
 
   if (!isOpen) return null;
 
@@ -136,6 +143,7 @@ export function AdminStaffExportModal({ isOpen, onClose }: AdminStaffExportModal
     setGenerationNotes([]);
     setShareFeedback('');
     setImages([]);
+    setSharedBatchIndices([]);
 
     const outImages: GeneratedExportImage[] = [];
     const notes: string[] = [];
@@ -219,7 +227,7 @@ export function AdminStaffExportModal({ isOpen, onClose }: AdminStaffExportModal
         try {
           const stats = await fetchHubSeasonStats(false);
           setProgressLabel('Creazione PNG Statistiche stagionali...');
-          const statsImgs = await renderSeasonStatsPngs(stats, statsScope);
+          const statsImgs = await renderSeasonStatsPngs(stats, statsScope, photosIndex);
           outImages.push(...statsImgs);
         } catch {
           notes.push('Statistiche stagionali momentaneamente non disponibili.');
@@ -243,11 +251,12 @@ export function AdminStaffExportModal({ isOpen, onClose }: AdminStaffExportModal
     }
   };
 
-  const handleShareAll = async () => {
-    if (images.length === 0) return;
+  const handleShareBatch = async (batchIndex: number) => {
+    const batch = shareBatches[batchIndex];
+    if (!batch || batch.length === 0) return;
     setShareFeedback('');
 
-    const support = checkNativeMultiFileShareSupport(images);
+    const support = checkNativeMultiFileShareSupport(batch);
     if (!support.canShareFiles) {
       setShareFeedback(
         support.reason ||
@@ -256,25 +265,48 @@ export function AdminStaffExportModal({ isOpen, onClose }: AdminStaffExportModal
       return;
     }
 
+    const startNum = batchIndex * SHARE_BATCH_SIZE + 1;
+    const endNum = startNum + batch.length - 1;
+
     try {
-      const files = images.map(
+      const files = batch.map(
         (img) => new File([img.blob], img.filename, { type: 'image/png' })
       );
-      await navigator.share({
-        files,
-        title: 'FICUP Hub Fantacalcio',
-        text: `Schede Serie A esportate (${images.length} immagini)`,
-      });
-      setShareFeedback('Finestra di condivisione completata.');
+      // Pass strictly { files } without title/text for maximum mobile OS/WhatsApp compatibility
+      await navigator.share({ files });
+      setSharedBatchIndices((prev) =>
+        prev.includes(batchIndex) ? prev : [...prev, batchIndex]
+      );
+      if (shareBatches.length > 1) {
+        setShareFeedback(
+          `Blocco ${batchIndex + 1} (${startNum}–${endNum}) condiviso. Tocca il blocco successivo per inviare le altre immagini.`
+        );
+      } else {
+        setShareFeedback('Condivisione completata.');
+      }
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') {
         setShareFeedback('Condivisione annullata dall’utente.');
+      } else if (
+        shareSupport.isEmbeddedIframe &&
+        err instanceof Error &&
+        (err.name === 'NotAllowedError' || err.name === 'SecurityError')
+      ) {
+        setShareFeedback(
+          'La finestra di anteprima integrata blocca l’invio diretto di file dal dispositivo: apri FICUP sul browser del telefono oppure usa Scarica ZIP.'
+        );
       } else {
         setShareFeedback(
-          'Il browser non ha consentito l’invio multiplo diretto. Usa Scarica ZIP o scarica i PNG singoli.'
+          'Questo browser non consente l’invio multiplo diretto di file PNG. Usa Scarica ZIP oppure i singoli PNG qui sotto.'
         );
       }
     }
+  };
+
+  const handleShareAll = async () => {
+    if (images.length === 0) return;
+    const nextPendingIdx = shareBatches.findIndex((_, idx) => !sharedBatchIndices.includes(idx));
+    await handleShareBatch(nextPendingIdx >= 0 ? nextPendingIdx : 0);
   };
 
   const handleShareSingle = async (img: GeneratedExportImage) => {
@@ -289,13 +321,14 @@ export function AdminStaffExportModal({ isOpen, onClose }: AdminStaffExportModal
       return;
     }
     try {
-      await navigator.share({
-        files: [file],
-        title: img.title,
-      });
+      await navigator.share({ files: [file] });
     } catch (err) {
       if (err instanceof Error && err.name !== 'AbortError') {
-        setShareFeedback('Condivisione file non riuscita: scarica il PNG manualmente.');
+        setShareFeedback(
+          shareSupport.isEmbeddedIframe
+            ? 'La finestra di anteprima blocca la condivisione nativa: usa Scarica PNG o apri l’app sul telefono.'
+            : 'Condivisione file non riuscita: scarica il PNG manualmente.'
+        );
       }
     }
   };
@@ -434,59 +467,59 @@ export function AdminStaffExportModal({ isOpen, onClose }: AdminStaffExportModal
                   onChange={(e) => setIncludeProbabili(e.target.checked)}
                   className="mt-0.5 w-4 h-4 accent-[#0B1F4D]"
                 />
-                <span className="text-xs">
-                  <strong className="block text-[#0B1F4D]">Probabili formazioni</strong>
-                  <span className="text-slate-500">
-                    1 PNG per partita (titolari, panchina, ballottaggi, indisponibili)
-                  </span>
-                </span>
-              </label>
-
-              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50/60 cursor-pointer hover:bg-slate-50">
-                <input
-                  type="checkbox"
-                  checked={includeCalendario}
-                  onChange={(e) => setIncludeCalendario(e.target.checked)}
-                  className="mt-0.5 w-4 h-4 accent-[#0B1F4D]"
-                />
-                <span className="text-xs">
-                  <strong className="block text-[#0B1F4D]">Calendario e risultati</strong>
-                  <span className="text-slate-500">
-                    1 PNG per giornata con orari, punteggi e marcatori
-                  </span>
-                </span>
-              </label>
-
-              <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 space-y-2">
-                <label className="flex items-start gap-2.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={includeStatistiche}
-                    onChange={(e) => setIncludeStatistiche(e.target.checked)}
-                    className="mt-0.5 w-4 h-4 accent-[#0B1F4D]"
-                  />
                   <span className="text-xs">
-                    <strong className="block text-[#0B1F4D]">Statistiche stagionali</strong>
+                    <strong className="block text-[#0B1F4D]">Probabili formazioni</strong>
                     <span className="text-slate-500">
-                      Fogli tabellari leggibili per WhatsApp
+                      Card social 9:16 con il campo identico all’Hub, ritratti, panchina e ballottaggi
                     </span>
                   </span>
                 </label>
-                {includeStatistiche && (
-                  <select
-                    value={statsScope}
-                    onChange={(e) => setStatsScope(e.target.value as StatsExportScope)}
-                    aria-label="Ambito statistiche stagionali"
-                    className="w-full min-h-[36px] px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-[#0B1F4D]"
-                  >
-                    <option value="top60">Top 60 per Magic Punti (2 PNG)</option>
-                    <option value="role_P">Solo Portieri (P)</option>
-                    <option value="role_D">Solo Difensori (D)</option>
-                    <option value="role_C">Solo Centrocampisti (C)</option>
-                    <option value="role_A">Solo Attaccanti (A)</option>
-                    <option value="all">Tutti i calciatori (completo)</option>
-                  </select>
-                )}
+
+                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50/60 cursor-pointer hover:bg-slate-50">
+                  <input
+                    type="checkbox"
+                    checked={includeCalendario}
+                    onChange={(e) => setIncludeCalendario(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 accent-[#0B1F4D]"
+                  />
+                  <span className="text-xs">
+                    <strong className="block text-[#0B1F4D]">Calendario e risultati</strong>
+                    <span className="text-slate-500">
+                      Card social 9:16 per giornata con orari, punteggi e marcatori
+                    </span>
+                  </span>
+                </label>
+
+                <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 space-y-2">
+                  <label className="flex items-start gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={includeStatistiche}
+                      onChange={(e) => setIncludeStatistiche(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 accent-[#0B1F4D]"
+                    />
+                    <span className="text-xs">
+                      <strong className="block text-[#0B1F4D]">Statistiche stagionali</strong>
+                      <span className="text-slate-500">
+                        Classifica social 9:16 per smartphone con ritratti e rendimento
+                      </span>
+                    </span>
+                  </label>
+                  {includeStatistiche && (
+                    <select
+                      value={statsScope}
+                      onChange={(e) => setStatsScope(e.target.value as StatsExportScope)}
+                      aria-label="Ambito statistiche stagionali"
+                      className="w-full min-h-[36px] px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-[#0B1F4D]"
+                    >
+                      <option value="top60">Top 60 per Magic Punti (carosello 6 PNG)</option>
+                      <option value="role_P">Solo Portieri (P)</option>
+                      <option value="role_D">Solo Difensori (D)</option>
+                      <option value="role_C">Solo Centrocampisti (C)</option>
+                      <option value="role_A">Solo Attaccanti (A)</option>
+                      <option value="all">Tutti i calciatori (completo)</option>
+                    </select>
+                  )}
               </div>
             </div>
           </div>
@@ -551,7 +584,11 @@ export function AdminStaffExportModal({ isOpen, onClose }: AdminStaffExportModal
                     }`}
                   >
                     <Share2 className="w-4 h-4" />
-                    <span>Condividi immagini</span>
+                    <span>
+                      {shareBatches.length > 1
+                        ? `Condividi a blocchi (${SHARE_BATCH_SIZE} alla volta)`
+                        : `Condividi immagini (${images.length})`}
+                    </span>
                   </button>
 
                   <button
@@ -564,6 +601,38 @@ export function AdminStaffExportModal({ isOpen, onClose }: AdminStaffExportModal
                   </button>
                 </div>
               </div>
+
+              {shareBatches.length > 1 && shareSupport.canShareFiles && (
+                <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2">
+                  <p className="text-xs font-semibold text-emerald-950">
+                    I dispositivi mobili limitano l’invio diretto a {SHARE_BATCH_SIZE} PNG per volta: seleziona un blocco per inviarlo su WhatsApp o TikTok.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {shareBatches.map((batch, idx) => {
+                      const startNum = idx * SHARE_BATCH_SIZE + 1;
+                      const endNum = startNum + batch.length - 1;
+                      const done = sharedBatchIndices.includes(idx);
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => void handleShareBatch(idx)}
+                          className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer border transition-colors ${
+                            done
+                              ? 'bg-emerald-700 text-white border-emerald-700'
+                              : 'bg-white text-[#0B1F4D] border-emerald-300 hover:bg-emerald-100'
+                          }`}
+                        >
+                          {done ? <Check className="w-3.5 h-3.5" /> : <Share2 className="w-3.5 h-3.5" />}
+                          <span>
+                            Invia {startNum}–{endNum}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {shareFeedback && (
                 <p className="p-3 rounded-xl bg-slate-100 border border-slate-200 text-xs text-slate-700">
@@ -586,13 +655,13 @@ export function AdminStaffExportModal({ isOpen, onClose }: AdminStaffExportModal
                     <button
                       type="button"
                       onClick={() => setPreviewImage(img)}
-                      className="relative group h-40 bg-white border-b border-slate-200 overflow-hidden cursor-pointer"
+                      className="relative group h-60 bg-slate-100 border-b border-slate-200 overflow-hidden cursor-pointer p-1.5 flex items-center justify-center"
                       aria-label={`Ingrandisci anteprima ${img.title}`}
                     >
                       <img
                         src={img.dataUrl}
                         alt={img.title}
-                        className="w-full h-full object-cover object-top"
+                        className="w-full h-full object-contain rounded shadow-xs"
                       />
                       <span className="absolute right-2 bottom-2 w-8 h-8 rounded-lg bg-slate-900/75 text-white flex items-center justify-center opacity-90 group-hover:opacity-100">
                         <ZoomIn className="w-4 h-4" />

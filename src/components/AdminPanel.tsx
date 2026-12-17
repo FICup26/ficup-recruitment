@@ -59,7 +59,11 @@ import {
   type TeamReservationBadgeStatus,
   type WhatsappAutorizzazioneRecord,
 } from '../lib/firestore';
-import { parseFirestoreUiError } from '../lib/notifications';
+import {
+  buildProvisionalWhatsappInvite,
+  parseFirestoreUiError,
+  type ProvisionalWhatsappVariant,
+} from '../lib/notifications';
 import { AdminCreaInserzioneSection } from './AdminCreaInserzioneSection';
 import { AdminDocumentiSection } from './AdminDocumentiSection';
 import { AdminStaffExportModal } from './AdminStaffExportModal';
@@ -159,6 +163,8 @@ export function AdminPanel({ publicConfig, onConfigSaved }: AdminPanelProps) {
   const [searchTerm, setSearchTerm] = useState('');
   const [archivedSearchTerm, setArchivedSearchTerm] = useState('');
   const [stateFilter, setStateFilter] = useState<CandidaturaFilter>('TUTTE');
+  const [provisionalWaVariant, setProvisionalWaVariant] =
+    useState<ProvisionalWhatsappVariant>('STANDARD');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [waAuthMap, setWaAuthMap] = useState<Record<string, WhatsappAutorizzazioneRecord>>({});
   const [teamLocksMap, setTeamLocksMap] = useState<Record<string, SquadraAssegnataRecord>>({});
@@ -1083,6 +1089,37 @@ export function AdminPanel({ publicConfig, onConfigSaved }: AdminPanelProps) {
                   RESPINTO ({metrics.respinto})
                 </button>
               </div>
+
+              <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-600 inline-flex items-center gap-1.5">
+                  <MessageCircle className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>Modello invito WhatsApp provvisorio rapido:</span>
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setProvisionalWaVariant('STANDARD')}
+                    className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                      provisionalWaVariant === 'STANDARD'
+                        ? 'bg-emerald-700 text-white'
+                        : 'bg-emerald-50 text-emerald-900 border border-emerald-200 hover:bg-emerald-100'
+                    }`}
+                  >
+                    Standard
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setProvisionalWaVariant('CLUB_IMPEGNATI')}
+                    className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                      provisionalWaVariant === 'CLUB_IMPEGNATI'
+                        ? 'bg-emerald-700 text-white'
+                        : 'bg-emerald-50 text-emerald-900 border border-emerald-200 hover:bg-emerald-100'
+                    }`}
+                  >
+                    Club tutti impegnati (lista d&apos;attesa)
+                  </button>
+                </div>
+              </div>
             </div>
 
             {archiveFeedback && (
@@ -1144,6 +1181,11 @@ export function AdminPanel({ publicConfig, onConfigSaved }: AdminPanelProps) {
                       item,
                       teamLocksMap[item.id],
                       waAuth
+                    );
+                    const provisionalWaInvite = buildProvisionalWhatsappInvite(
+                      item,
+                      publicConfig.linkWhatsappProvvisorio,
+                      provisionalWaVariant
                     );
                     return (
                     <article
@@ -1229,22 +1271,35 @@ export function AdminPanel({ publicConfig, onConfigSaved }: AdminPanelProps) {
                         </p>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedId(item.id)}
-                          className="min-h-[44px] w-full px-4 py-2 rounded-xl bg-[#0B1F4D] text-white text-xs font-bold hover:bg-[#153985] transition-colors cursor-pointer"
-                        >
-                          DETTAGLI
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setArchiveTarget(item)}
-                          className="min-h-[44px] w-full px-4 py-2 rounded-xl border border-red-200 bg-red-50 text-red-700 text-xs font-bold hover:bg-red-100 transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>ELIMINA</span>
-                        </button>
+                      <div className="space-y-2">
+                        {provisionalWaInvite.whatsappHref && (
+                          <a
+                            href={provisionalWaInvite.whatsappHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="min-h-[44px] w-full px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition-colors inline-flex items-center justify-center gap-2"
+                          >
+                            <MessageCircle className="w-4 h-4" />
+                            <span>INVITA SU WHATSAPP (GRUPPO PROVVISORIO)</span>
+                          </a>
+                        )}
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedId(item.id)}
+                            className="min-h-[44px] w-full px-4 py-2 rounded-xl bg-[#0B1F4D] text-white text-xs font-bold hover:bg-[#153985] transition-colors cursor-pointer"
+                          >
+                            DETTAGLI
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setArchiveTarget(item)}
+                            className="min-h-[44px] w-full px-4 py-2 rounded-xl border border-red-200 bg-red-50 text-red-700 text-xs font-bold hover:bg-red-100 transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>ELIMINA</span>
+                          </button>
+                        </div>
                       </div>
                     </article>
                     );
@@ -1278,6 +1333,11 @@ export function AdminPanel({ publicConfig, onConfigSaved }: AdminPanelProps) {
                             item,
                             teamLocksMap[item.id],
                             waAuth
+                          );
+                          const provisionalWaInvite = buildProvisionalWhatsappInvite(
+                            item,
+                            publicConfig.linkWhatsappProvvisorio,
+                            provisionalWaVariant
                           );
                           return (
                           <tr key={item.id} className="hover:bg-slate-50/80 transition-colors">
@@ -1363,6 +1423,18 @@ export function AdminPanel({ publicConfig, onConfigSaved }: AdminPanelProps) {
                             </td>
                             <td className="py-3 px-4 text-right whitespace-nowrap">
                               <div className="inline-flex items-center justify-end gap-2">
+                                {provisionalWaInvite.whatsappHref && (
+                                  <a
+                                    href={provisionalWaInvite.whatsappHref}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    title="Invia messaggio WhatsApp per entrare nel gruppo provvisorio"
+                                    className="min-h-[36px] px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition-colors inline-flex items-center gap-1.5"
+                                  >
+                                    <MessageCircle className="w-3.5 h-3.5" />
+                                    <span>Invita WA</span>
+                                  </a>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => setSelectedId(item.id)}
@@ -2025,6 +2097,8 @@ export function AdminPanel({ publicConfig, onConfigSaved }: AdminPanelProps) {
         candidatura={selectedCandidatura}
         adminUser={user}
         operationalEmail={publicConfig.emailOperativa}
+        provisionalWhatsappLink={publicConfig.linkWhatsappProvvisorio}
+        defaultProvisionalWaVariant={provisionalWaVariant}
         teamLock={selectedCandidatura ? (teamLocksMap[selectedCandidatura.id] ?? null) : null}
         onClose={() => setSelectedId(null)}
         onWhatsappAuthChanged={loadWhatsappAuthMap}

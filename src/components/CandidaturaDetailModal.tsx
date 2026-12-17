@@ -46,10 +46,13 @@ import {
 } from '../lib/firestore';
 import {
   buildNotificationDraft,
+  buildProvisionalWhatsappInvite,
+  buildWhatsappDirectHref,
   FICUP_OPERATIONAL_EMAIL,
   getSuggestedTemplateForState,
   parseFirestoreUiError,
   type NotificationTemplateKey,
+  type ProvisionalWhatsappVariant,
 } from '../lib/notifications';
 import {
   fetchOfficialClubs,
@@ -60,6 +63,8 @@ interface CandidaturaDetailModalProps {
   candidatura: CandidaturaRecord | null;
   adminUser: User;
   operationalEmail?: string;
+  provisionalWhatsappLink?: string;
+  defaultProvisionalWaVariant?: ProvisionalWhatsappVariant;
   teamLock?: SquadraAssegnataRecord | null;
   onClose: () => void;
   onWhatsappAuthChanged?: () => void;
@@ -113,6 +118,8 @@ export function CandidaturaDetailModal({
   candidatura,
   adminUser,
   operationalEmail = FICUP_OPERATIONAL_EMAIL,
+  provisionalWhatsappLink = '',
+  defaultProvisionalWaVariant = 'STANDARD',
   teamLock = null,
   onClose,
   onWhatsappAuthChanged,
@@ -163,6 +170,11 @@ export function CandidaturaDetailModal({
   const [copiedEmail, setCopiedEmail] = useState(false);
   const [copiedHtmlEmail, setCopiedHtmlEmail] = useState(false);
   const [copiedPhone, setCopiedPhone] = useState(false);
+  const [provisionalWaVariant, setProvisionalWaVariant] = useState<ProvisionalWhatsappVariant>(
+    defaultProvisionalWaVariant
+  );
+  const [provisionalWaText, setProvisionalWaText] = useState('');
+  const [copiedProvisionalWa, setCopiedProvisionalWa] = useState(false);
 
   const refreshEmailLogs = async (candidaturaId: string) => {
     setEmailLogsLoading(true);
@@ -218,6 +230,15 @@ export function CandidaturaDetailModal({
     setCopiedPhone(false);
     setCopiedEmail(false);
     setCopiedHtmlEmail(false);
+    setCopiedProvisionalWa(false);
+    setProvisionalWaVariant(defaultProvisionalWaVariant);
+    setProvisionalWaText(
+      buildProvisionalWhatsappInvite(
+        candidatura,
+        provisionalWhatsappLink,
+        defaultProvisionalWaVariant
+      ).message
+    );
 
     let cancelled = false;
     setStoricoLoading(true);
@@ -563,6 +584,36 @@ export function CandidaturaDetailModal({
     }
   };
 
+  const provisionalWaInvite = buildProvisionalWhatsappInvite(
+    candidatura,
+    provisionalWhatsappLink,
+    provisionalWaVariant
+  );
+  const effectiveProvisionalWaText = provisionalWaText || provisionalWaInvite.message;
+  const handleSelectProvisionalVariant = (nextVariant: ProvisionalWhatsappVariant) => {
+    setProvisionalWaVariant(nextVariant);
+    setProvisionalWaText(
+      buildProvisionalWhatsappInvite(candidatura, provisionalWhatsappLink, nextVariant).message
+    );
+  };
+  const effectiveProvisionalWaHref = buildWhatsappDirectHref(
+    candidatura.cellulare,
+    effectiveProvisionalWaText
+  );
+
+  const handleCopyProvisionalWa = async () => {
+    if (typeof navigator === 'undefined' || !navigator.clipboard) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(effectiveProvisionalWaText);
+      setCopiedProvisionalWa(true);
+      window.setTimeout(() => setCopiedProvisionalWa(false), 2000);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
+
   const handleCopyDraft = async () => {
     if (typeof navigator === 'undefined' || !navigator.clipboard) {
       return;
@@ -824,6 +875,114 @@ export function CandidaturaDetailModal({
                 <p className="text-sm text-slate-700 whitespace-pre-wrap">{candidatura.note}</p>
               </div>
             )}
+          </section>
+
+          {/* Invito rapido WhatsApp · Gruppo Provvisorio */}
+          <section className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <MessageCircle className="w-4 h-4 text-emerald-700 shrink-0" />
+                <h3 className="text-sm font-bold text-[#0B1F4D]">
+                  Invito WhatsApp · Gruppo Provvisorio
+                </h3>
+              </div>
+              {candidatura.cellulare && (
+                <span className="font-mono-tabular text-xs font-semibold text-emerald-900">
+                  Destinatario: {candidatura.cellulare}
+                </span>
+              )}
+            </div>
+
+            <p className="text-xs text-slate-700 leading-relaxed">
+              Invia subito al candidato il messaggio precompilato con il link del gruppo WhatsApp provvisorio. Scegli il modello più adatto o personalizza il testo prima dell&apos;invio.
+            </p>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => handleSelectProvisionalVariant('STANDARD')}
+                className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  provisionalWaVariant === 'STANDARD'
+                    ? 'bg-emerald-700 text-white'
+                    : 'bg-white border border-emerald-200 text-emerald-900 hover:bg-emerald-100/60'
+                }`}
+              >
+                Invito standard
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectProvisionalVariant('CLUB_IMPEGNATI')}
+                className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  provisionalWaVariant === 'CLUB_IMPEGNATI'
+                    ? 'bg-emerald-700 text-white'
+                    : 'bg-white border border-emerald-200 text-emerald-900 hover:bg-emerald-100/60'
+                }`}
+              >
+                Club tutti impegnati (attesa ingresso)
+              </button>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label
+                  htmlFor="provisional-wa-message"
+                  className="text-xs font-semibold text-slate-700"
+                >
+                  Testo messaggio WhatsApp
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setProvisionalWaText(provisionalWaInvite.message)}
+                  className="text-[11px] font-semibold text-emerald-800 hover:text-emerald-950 cursor-pointer"
+                >
+                  Ripristina predefinito
+                </button>
+              </div>
+              <textarea
+                id="provisional-wa-message"
+                rows={5}
+                value={effectiveProvisionalWaText}
+                onChange={(e) => setProvisionalWaText(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-emerald-200 bg-white text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-600/25"
+              />
+            </div>
+
+            {!effectiveProvisionalWaHref && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                Numero di cellulare non presente o non valido per l&apos;apertura diretta di WhatsApp: puoi comunque copiare il messaggio qui sotto e inviarlo manualmente.
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              {effectiveProvisionalWaHref && (
+                <a
+                  href={effectiveProvisionalWaHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition-colors inline-flex items-center gap-2"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  <span>Invia su WhatsApp</span>
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={handleCopyProvisionalWa}
+                className="min-h-[42px] px-4 py-2 rounded-xl border border-emerald-300 bg-white text-xs font-bold text-emerald-900 hover:bg-emerald-50 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {copiedProvisionalWa ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-700" />
+                    <span>Messaggio copiato</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Copia messaggio</span>
+                  </>
+                )}
+              </button>
+            </div>
           </section>
 
           {/* Workflow & Status Update */}
