@@ -263,7 +263,7 @@ export function generateCandidaturaCode(): string {
   return `FICUP26-${suffix}`;
 }
 
-const ITALIAN_MOBILE_REGEX = /^\+393[1-9]\d{8}$/;
+const ITALIAN_MOBILE_REGEX = /^\+393[1-9]\d{7,8}$/;
 const PHONE_NOTE_TAG_REGEX = /^\[Cellulare:\s*([^\]]+)\]\s*$/i;
 const REG_NOTE_TAG_REGEX = /^\[Regolamento FICUP 26\/27:\s*([^\]]+)\]\s*$/i;
 const TIPO_NOTE_TAG_REGEX = /^\[Tipo Candidatura:\s*(LIBERA|SUBENTRO)\]\s*$/i;
@@ -305,36 +305,70 @@ const ARTIFICIAL_SEQUENCE_SUBSTRINGS = [
   '098765',
 ];
 
+function formatInternationalPhone(raw: string, normalized: string): string {
+  const compact = raw
+    .trim()
+    .replace(/^00/, '+')
+    .replace(/[\-()./]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^\+\s+/, '+')
+    .trim();
+  if (/^\+[1-9][\d\s]+$/.test(compact)) {
+    return compact;
+  }
+  return normalized;
+}
+
 export function normalizeAndValidateItalianPhone(raw: string): string {
   const cleaned = raw.trim().replace(/[\s\-()./]/g, '');
   if (!cleaned) {
-    throw new Error('Inserire un numero di cellulare obbligatorio con prefisso italiano +39.');
+    throw new Error(
+      'Inserire un numero di cellulare obbligatorio (es. +39 347 892 4156 o prefisso estero).'
+    );
   }
 
   if (!/^\+?\d+$/.test(cleaned)) {
     throw new Error(
-      'Il numero di cellulare può contenere solo cifre, prefisso +39 e separatori standard (spazi o trattini).'
+      'Il numero di cellulare può contenere solo cifre, prefisso internazionale (es. +39, +41) e separatori standard (spazi o trattini).'
     );
   }
 
   let normalized = cleaned;
+  let isForeignExplicit = false;
+
   if (normalized.startsWith('00')) {
-    if (!normalized.startsWith('0039')) {
-      throw new Error(
-        'Sono ammessi esclusivamente numeri di cellulare italiani con prefisso internazionale +39.'
-      );
+    normalized = `+${normalized.slice(2)}`;
+    if (!normalized.startsWith('+39')) {
+      isForeignExplicit = true;
     }
-    normalized = `+39${normalized.slice(4)}`;
   } else if (normalized.startsWith('+')) {
     if (!normalized.startsWith('+39')) {
-      throw new Error(
-        'Sono ammessi esclusivamente numeri di cellulare italiani con prefisso internazionale +39.'
-      );
+      isForeignExplicit = true;
     }
   } else if (normalized.startsWith('39') && normalized.length >= 11) {
     normalized = `+${normalized}`;
   } else {
     normalized = `+39${normalized}`;
+  }
+
+  if (isForeignExplicit) {
+    const intlDigits = normalized.slice(1);
+    if (!intlDigits || intlDigits.startsWith('0')) {
+      throw new Error(
+        'Prefisso internazionale non valido: dopo + (o 00) indica un prefisso estero valido.'
+      );
+    }
+    if (intlDigits.length < 7 || intlDigits.length > 15) {
+      throw new Error(
+        'Il numero estero deve contenere tra 7 e 15 cifre complessive compreso il prefisso (es. +41 79 812 45 67).'
+      );
+    }
+    if (/^(\d)\1+$/.test(intlDigits) || /(\d)\1{6,}/.test(intlDigits)) {
+      throw new Error(
+        'Numero non valido: non sono ammessi numeri composti da cifre ripetute.'
+      );
+    }
+    return formatInternationalPhone(raw, normalized);
   }
 
   const subscriber = normalized.slice(3);
@@ -347,25 +381,25 @@ export function normalizeAndValidateItalianPhone(raw: string): string {
 
   if (subscriber.startsWith('0')) {
     throw new Error(
-      'Inserire un numero di cellulare italiano (prefisso mobile che inizia con 3), non un numero fisso.'
+      'Inserire un numero di cellulare italiano (prefisso mobile che inizia con 3) oppure un numero estero con prefisso internazionale (es. +41).'
     );
   }
 
   if (BLOCKED_DUMMY_MOBILE_NUMBERS.has(subscriber)) {
     throw new Error(
-      'Il numero inserito risulta un numero di esempio o non reale. Inserisci un cellulare italiano autentico.'
+      'Il numero inserito risulta un numero di esempio o non reale. Inserisci un cellulare autentico.'
     );
   }
 
   if (!subscriber.startsWith('3')) {
     throw new Error(
-      'Numero di cellulare italiano non valido: dopo +39 deve iniziare con 3 (es. +39 347 892 4156).'
+      'Numero di cellulare italiano non valido: dopo +39 deve iniziare con 3. Per numeri esteri inserisci il relativo prefisso (es. +41, +33, +44).'
     );
   }
 
-  if (subscriber.length !== 10) {
+  if (subscriber.length < 9 || subscriber.length > 10) {
     throw new Error(
-      'Il numero di cellulare italiano deve contenere esattamente 10 cifre dopo +39 (es. +39 347 892 4156).'
+      'Il numero di cellulare italiano deve contenere 9 o 10 cifre dopo +39. Per numeri esteri inserisci il relativo prefisso internazionale.'
     );
   }
 

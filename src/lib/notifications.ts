@@ -301,6 +301,8 @@ export function normalizePhoneForWhatsapp(rawPhone: string | null | undefined): 
   const cleaned = (rawPhone || '').replace(/[^0-9+]/g, '');
   if (!cleaned) return null;
 
+  const hasExplicitInternationalPrefix = cleaned.startsWith('+') || cleaned.startsWith('00');
+
   let digits = cleaned.startsWith('+')
     ? cleaned.slice(1)
     : cleaned.startsWith('00')
@@ -310,12 +312,18 @@ export function normalizePhoneForWhatsapp(rawPhone: string | null | undefined): 
   digits = digits.replace(/\D/g, '');
   if (!digits) return null;
 
-  // Italian mobile without country prefix (e.g., 3331234567 -> 393331234567)
-  if (!digits.startsWith('39') && digits.startsWith('3') && digits.length >= 9 && digits.length <= 10) {
+  // Italian mobile without explicit international prefix (e.g., 3331234567 -> 393331234567)
+  if (
+    !hasExplicitInternationalPrefix &&
+    !digits.startsWith('39') &&
+    digits.startsWith('3') &&
+    digits.length >= 9 &&
+    digits.length <= 10
+  ) {
     digits = `39${digits}`;
   }
 
-  return digits.length >= 8 && digits.length <= 15 ? digits : null;
+  return digits.length >= 7 && digits.length <= 15 ? digits : null;
 }
 
 export function buildWhatsappDirectHref(

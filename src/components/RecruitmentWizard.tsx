@@ -673,15 +673,23 @@ export function RecruitmentWizard({
   const phoneValidation = (() => {
     const trimmed = cellulare.trim();
     if (!trimmed) {
-      return { valid: false as const, error: null as string | null };
+      return { valid: false as const, error: null as string | null, isForeign: false };
     }
     try {
-      normalizeAndValidateItalianPhone(trimmed);
-      return { valid: true as const, error: null as string | null };
+      const normalized = normalizeAndValidateItalianPhone(trimmed);
+      return {
+        valid: true as const,
+        error: null as string | null,
+        isForeign: !normalized.startsWith('+39'),
+      };
     } catch (err) {
       return {
         valid: false as const,
-        error: err instanceof Error ? err.message : 'Inserire un numero di cellulare italiano valido.',
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Inserire un numero di cellulare valido con prefisso internazionale.',
+        isForeign: false,
       };
     }
   })();
@@ -1248,11 +1256,12 @@ export function RecruitmentWizard({
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <label htmlFor="ficup-cellulare" className="block text-xs font-bold uppercase tracking-wider text-slate-700">
-                        Numero di cellulare (+39) *
+                        Numero di cellulare (+39 o estero) *
                       </label>
                       {phoneValidHint && (
                         <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700">
-                          <Check className="w-3.5 h-3.5" /> +39 valido
+                          <Check className="w-3.5 h-3.5" />{' '}
+                          {phoneValidation.isForeign ? 'Prefisso estero valido' : '+39 valido'}
                         </span>
                       )}
                     </div>
@@ -1271,7 +1280,7 @@ export function RecruitmentWizard({
                           if (step1Error) setStep1Error(null);
                         }}
                         onBlur={() => setPhoneTouched(true)}
-                        placeholder="+39 347 892 4156"
+                        placeholder="+39 347 892 4156 o +41 79 812 45 67"
                         aria-invalid={showInlinePhoneError}
                         className={`${inputClass} pl-10 font-mono-tabular ${
                           showInlinePhoneError

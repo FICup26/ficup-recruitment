@@ -946,7 +946,7 @@ export function sanitizeComunicatiDocument(
 // =============================================================================
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const ITALIAN_MOBILE_REGEX = /^\+393[1-9]\d{8}$/;
+const ITALIAN_MOBILE_REGEX = /^\+393[1-9]\d{7,8}$/;
 
 const BLOCKED_DUMMY_MOBILE_NUMBERS = new Set([
   '320000000',
@@ -984,6 +984,20 @@ const ARTIFICIAL_SEQUENCE_SUBSTRINGS = [
   '098765',
 ];
 
+function formatInternationalPhoneServer(raw: string, normalized: string): string {
+  const compact = raw
+    .trim()
+    .replace(/^00/, '+')
+    .replace(/[\-()./]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^\+\s+/, '+')
+    .trim();
+  if (/^\+[1-9][\d\s]+$/.test(compact)) {
+    return compact;
+  }
+  return normalized;
+}
+
 export function normalizeAndValidateItalianPhoneServer(raw: unknown): string {
   if (typeof raw !== 'string') {
     throw new InvalidInputError('Numero di cellulare obbligatorio.');
@@ -991,28 +1005,46 @@ export function normalizeAndValidateItalianPhoneServer(raw: unknown): string {
   const cleaned = raw.trim().replace(/[\s\-()./]/g, '');
   if (!cleaned || !/^\+?\d+$/.test(cleaned)) {
     throw new InvalidInputError(
-      'Inserire un numero di cellulare italiano valido con prefisso +39.'
+      'Inserire un numero di cellulare valido con prefisso internazionale (es. +39, +41).'
     );
   }
 
   let normalized = cleaned;
+  let isForeignExplicit = false;
+
   if (normalized.startsWith('00')) {
-    if (!normalized.startsWith('0039')) {
-      throw new InvalidInputError(
-        'Sono ammessi esclusivamente numeri di cellulare italiani con prefisso +39.'
-      );
+    normalized = `+${normalized.slice(2)}`;
+    if (!normalized.startsWith('+39')) {
+      isForeignExplicit = true;
     }
-    normalized = `+39${normalized.slice(4)}`;
   } else if (normalized.startsWith('+')) {
     if (!normalized.startsWith('+39')) {
-      throw new InvalidInputError(
-        'Sono ammessi esclusivamente numeri di cellulare italiani con prefisso +39.'
-      );
+      isForeignExplicit = true;
     }
   } else if (normalized.startsWith('39') && normalized.length >= 11) {
     normalized = `+${normalized}`;
   } else {
     normalized = `+39${normalized}`;
+  }
+
+  if (isForeignExplicit) {
+    const intlDigits = normalized.slice(1);
+    if (!intlDigits || intlDigits.startsWith('0')) {
+      throw new InvalidInputError(
+        'Prefisso internazionale non valido: dopo + (o 00) indica un prefisso estero valido.'
+      );
+    }
+    if (intlDigits.length < 7 || intlDigits.length > 15) {
+      throw new InvalidInputError(
+        'Il numero estero deve contenere tra 7 e 15 cifre complessive compreso il prefisso.'
+      );
+    }
+    if (/^(\d)\1+$/.test(intlDigits) || /(\d)\1{6,}/.test(intlDigits)) {
+      throw new InvalidInputError(
+        'Numero non valido: non sono ammessi numeri composti da cifre ripetute.'
+      );
+    }
+    return formatInternationalPhoneServer(raw, normalized);
   }
 
   const subscriber = normalized.slice(3);
@@ -1021,9 +1053,14 @@ export function normalizeAndValidateItalianPhoneServer(raw: unknown): string {
       'Numero non valido: non sono ammessi numeri composti da cifre tutte uguali.'
     );
   }
-  if (subscriber.startsWith('0') || !subscriber.startsWith('3') || subscriber.length !== 10) {
+  if (
+    subscriber.startsWith('0') ||
+    !subscriber.startsWith('3') ||
+    subscriber.length < 9 ||
+    subscriber.length > 10
+  ) {
     throw new InvalidInputError(
-      'Il numero di cellulare italiano deve contenere esattamente 10 cifre dopo +39 (inizia con 3).'
+      'Il numero di cellulare italiano deve contenere 9 o 10 cifre dopo +39. Per numeri esteri indica il prefisso internazionale.'
     );
   }
   if (!ITALIAN_MOBILE_REGEX.test(normalized) || BLOCKED_DUMMY_MOBILE_NUMBERS.has(subscriber)) {
